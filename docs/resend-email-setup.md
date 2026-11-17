@@ -1,19 +1,19 @@
-# Resend Email Setup
+# Email delivery
 
-The verification Edge Function sends mail through Resend at `https://api.resend.com/emails`.
+Signup codes, receipts, invoices, campaigns, and other mail go through **Admin → Settings → Messaging**.
 
-1. Create an API key in the [Resend dashboard](https://resend.com/api-keys).
-1. Verify the sending domain in Resend. The current sender is `noreply@alphateknexus.com`.
-1. Store the key as a Supabase Edge Function secret. Run this locally and paste the key directly into the terminal:
+Recommended providers:
+
+1. **Resend** — paste an API key and a verified from-address.
+2. **Amazon SES** — Access Key ID, secret, and region.
+3. **SendGrid** — a single API key.
+
+Keys are encrypted in `messaging_secrets` (service role only). They never go into `VITE_*`, Vercel, or the Android bundle.
+
+Optional fallback: set `RESEND_API_KEY` as a Supabase Edge Function secret. The dashboard key wins when both are present.
 
 ```bash
-supabase secrets set RESEND_API_KEY=re_pqZH2H82_37je3fP3y3iqYacNt3CMCAqb
+supabase secrets set RESEND_API_KEY=re_your_key_here
 ```
 
-1. Redeploy the verification function:
-
-```bash
-supabase functions deploy send-verification-code
-```
-
-Never put `RESEND_API_KEY` in frontend code, `VITE_*` variables, committed files, or the Android bundle.
+Never commit a real API key. If a key was ever pasted into this repo or a chat, rotate it in the provider dashboard.

@@ -6,6 +6,8 @@ export interface PortalSettings {
   registration_enabled: boolean;
   require_email_verification: boolean;
   require_phone_verification: boolean;
+  email_configured: boolean;
+  sms_configured: boolean;
   portal_company_name: string;
   portal_tagline: string;
   portal_support_email: string;
@@ -17,7 +19,9 @@ export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
   portal_enabled: true,
   registration_enabled: true,
   require_email_verification: true,
-  require_phone_verification: false,
+  require_phone_verification: true,
+  email_configured: false,
+  sms_configured: false,
   portal_company_name: 'Alphatek Nexus',
   portal_tagline: '',
   portal_support_email: '',
@@ -30,6 +34,8 @@ const SELECT_COLS = [
   'registration_enabled',
   'require_email_verification',
   'require_phone_verification',
+  'email_configured',
+  'sms_configured',
   'portal_company_name',
   'portal_tagline',
   'portal_support_email',
@@ -43,8 +49,10 @@ function normalize(row: Partial<PortalSettings> | null | undefined): PortalSetti
   return {
     portal_enabled: row?.portal_enabled !== false,
     registration_enabled: row?.registration_enabled !== false,
-    require_email_verification: row?.require_email_verification !== false,
-    require_phone_verification: row?.require_phone_verification === true,
+    require_email_verification: row?.require_email_verification !== false && row?.email_configured === true,
+    require_phone_verification: row?.require_phone_verification !== false && row?.sms_configured === true,
+    email_configured: row?.email_configured === true,
+    sms_configured: row?.sms_configured === true,
     portal_company_name: (row?.portal_company_name || DEFAULT_PORTAL_SETTINGS.portal_company_name).trim(),
     portal_tagline: (row?.portal_tagline || '').trim(),
     portal_support_email: (row?.portal_support_email || '').trim(),

@@ -1,8 +1,8 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { normalizePhone } from "../_shared/phone.ts";
-import { generateOtpCode, hashPhoneOtp, requireOtpPepper } from "../_shared/otp.ts";
-import { sendWhatsAppOtp } from "../_shared/whatsapp.ts";
+import { generateOtpCode, hashPhoneOtp, otpSmsBody, requireOtpPepper } from "../_shared/otp.ts";
+import { loadSmsRuntime, sendAppSms } from "../_shared/smsDispatch.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -74,6 +74,10 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "send") {
+      const smsRt = await loadSmsRuntime(supabase);
+      if (!smsRt.configured) {
+        return json({ error: "SMS OTP is not configured. Add an SMS provider in Admin → Settings → Messaging." }, 503);
+      }
       const code = generateOtpCode();
       const codeHash = await hashPhoneOtp(code, normalized.value.e164, pepper);
       const { error: genError } = await supabase.rpc("insert_phone_verification_code", {
@@ -86,8 +90,8 @@ Deno.serve(async (req: Request) => {
         const isRateLimit = genError.message.toLowerCase().includes("too many");
         return json({ error: genError.message }, isRateLimit ? 429 : 500);
       }
-      const sent = await sendWhatsAppOtp(normalized.value.e164, code);
-      if (!sent.ok) return json({ error: sent.error }, sent.status);
+      const sent = await sendAppSms(normalized.value.e164, otpSmsBody(code), supabase, "change_phone_otp");
+      if (!sent.ok) return json({ error: sent.error || "Could not send SMS code." }, 502);
       return json({ success: true, phone: normalized.value.e164 });
     }
 

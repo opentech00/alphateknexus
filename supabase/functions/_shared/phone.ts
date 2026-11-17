@@ -80,10 +80,6 @@ export function normalizePhone(
   return { ok: true, value: { e164, display: e164, digits: combined } };
 }
 
-export function toWhatsAppRecipient(e164: string): string {
-  return onlyDigits(e164);
-}
-
 /** Monime expects Sierra Leone numbers as 232XXXXXXXX (no plus). */
 export function toMonimePhone(e164: string): string | null {
   const digits = onlyDigits(e164);

@@ -20,6 +20,7 @@ const JOB_EVENT_MAP: Record<string, string> = {
 };
 import {
   enqueueSync, getQueue, updateQueueItem, removeQueueItem, getPendingCount,
+  isSyncDue, MAX_SYNC_ATTEMPTS, storeQueuedPhoto, getQueuedPhoto, removeQueuedPhoto,
 } from './syncQueue';
 import { pushToast } from './components/Toast';
 
@@ -39,6 +40,7 @@ interface FieldStaffContextValue {
   online: boolean;
   pendingSync: number;
   refresh: () => Promise<void>;
+  loadJobDetail: (assignmentId: string) => Promise<void>;
   updateAssignmentStatus: (id: string, status: FieldAssignment['status']) => Promise<void>;
   saveSignature: (assignmentId: string, signatureData: string) => Promise<void>;
   toggleTask: (taskId: string, completed: boolean) => Promise<void>;
@@ -46,8 +48,9 @@ interface FieldStaffContextValue {
   checkIn: (assignmentId: string, lat: number, lng: number, photoUrl?: string) => Promise<void>;
   checkOut: (assignmentId: string, lat: number, lng: number) => Promise<void>;
   uploadEvidence: (assignmentId: string, photoUrl: string, photoType: 'before' | 'after') => Promise<void>;
+  uploadEvidenceFile: (assignmentId: string, file: File, photoType: 'before' | 'after') => Promise<void>;
   deleteEvidence: (evidenceId: string) => Promise<void>;
-  reportIncident: (incident: Omit<FieldIncident, 'id' | 'employee_id' | 'status' | 'created_at'>) => Promise<void>;
+  reportIncident: (incident: Omit<FieldIncident, 'id' | 'employee_id' | 'status' | 'created_at'>, photoFile?: File | null) => Promise<void>;
   clockIn: (lat?: number, lng?: number) => Promise<void>;
   clockOut: (lat?: number, lng?: number) => Promise<void>;
   todayAttendance: FieldAttendance | null;
@@ -79,6 +82,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
   const [online, setOnline] = useState(navigator.onLine);
   const [pendingSync, setPendingSync] = useState(getPendingCount());
   const assignmentStatusRef = useRef<Record<string, string>>({});
+  const syncingRef = useRef(false);
 
   useEffect(() => {
     const on = () => { setOnline(true); processSyncQueue(); };
@@ -93,56 +97,53 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     setError('');
     try {
-      const idRes = await supabase.from('field_assignments').select('id').eq('employee_id', employee.id);
-      const ids = idRes.data?.map(r => r.id) || [];
-
+      const today = localWorkDate();
+      const windowEnd = (() => {
+        const d = new Date(`${today}T12:00:00`);
+        d.setDate(d.getDate() + 2);
+        return d.toISOString().split('T')[0];
+      })();
       const [
         { data: aData, error: aErr },
-        { data: tData, error: tErr },
-        { data: ciData, error: ciErr },
-        { data: eData, error: eErr },
         { data: incData, error: incErr },
         { data: attData, error: attErr },
         { data: tplData },
-        { data: msgData },
-        { data: noteData },
-        { data: scoreData },
       ] = await Promise.all([
-        supabase.from('field_assignments').select('*').eq('employee_id', employee.id).order('scheduled_date', { ascending: true }),
+        supabase.from('field_assignments')
+          .select('*')
+          .eq('employee_id', employee.id)
+          .or(`and(scheduled_date.gte.${today},scheduled_date.lte.${windowEnd}),status.in.(assigned,accepted,in_progress,paused,pending_review)`)
+          .order('scheduled_date', { ascending: true }),
+        supabase.from('field_incidents').select('*').eq('employee_id', employee.id).order('created_at', { ascending: false }).limit(10),
+        supabase.from('field_attendance').select('*').eq('employee_id', employee.id).order('work_date', { ascending: false }).limit(30),
+        supabase.from('field_checklist_templates').select('*').order('service_slug, sort_order'),
+      ]);
+
+      if (aErr) throw aErr;
+      if (incErr) throw incErr;
+      if (attErr) throw attErr;
+
+      const assignmentsList = (aData || []) as FieldAssignment[];
+      const ids = assignmentsList.map(a => a.id);
+
+      const [
+        { data: tData, error: tErr },
+        { data: ciData, error: ciErr },
+      ] = await Promise.all([
         ids.length > 0
           ? supabase.from('field_assignment_tasks').select('*').in('assignment_id', ids)
           : Promise.resolve({ data: [], error: null } as any),
         ids.length > 0
           ? supabase.from('field_check_ins').select('*').in('assignment_id', ids)
           : Promise.resolve({ data: [], error: null } as any),
-        ids.length > 0
-          ? supabase.from('field_evidence').select('*').in('assignment_id', ids)
-          : Promise.resolve({ data: [], error: null } as any),
-        supabase.from('field_incidents').select('*').eq('employee_id', employee.id).order('created_at', { ascending: false }),
-        supabase.from('field_attendance').select('*').eq('employee_id', employee.id).order('work_date', { ascending: false }).limit(30),
-        supabase.from('field_checklist_templates').select('*').order('service_slug, sort_order'),
-        ids.length > 0
-          ? supabase.from('field_job_messages').select('*').in('assignment_id', ids).order('created_at', { ascending: true })
-          : Promise.resolve({ data: [], error: null } as any),
-        ids.length > 0
-          ? supabase.from('field_job_notes').select('*').in('assignment_id', ids).order('created_at', { ascending: true })
-          : Promise.resolve({ data: [], error: null } as any),
-        ids.length > 0
-          ? supabase.from('field_job_scores').select('*').in('assignment_id', ids)
-          : Promise.resolve({ data: [], error: null } as any),
       ]);
-
-      if (aErr) throw aErr;
       if (tErr) throw tErr;
       if (ciErr) throw ciErr;
-      if (eErr) throw eErr;
-      if (incErr) throw incErr;
-      if (attErr) throw attErr;
 
-      setAssignments((aData || []) as FieldAssignment[]);
+      setAssignments(assignmentsList);
 
       const statusMap: Record<string, string> = {};
-      (aData || []).forEach((a: any) => { statusMap[a.id] = a.status; });
+      assignmentsList.forEach((a) => { statusMap[a.id] = a.status; });
       assignmentStatusRef.current = statusMap;
 
       const taskMap: Record<string, FieldAssignmentTask[]> = {};
@@ -156,36 +157,9 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       (ciData || []).forEach((ci: any) => { ciMap[ci.assignment_id] = ci as FieldCheckIn; });
       setCheckIns(ciMap);
 
-      const evMap: Record<string, FieldEvidence[]> = {};
-      (eData || []).forEach((e: any) => {
-        if (!evMap[e.assignment_id]) evMap[e.assignment_id] = [];
-        evMap[e.assignment_id].push(e as FieldEvidence);
-      });
-      setEvidence(evMap);
-
       setIncidents((incData || []) as FieldIncident[]);
       setAttendance((attData || []) as FieldAttendance[]);
       setChecklistTemplates((tplData || []) as ChecklistTemplate[]);
-
-      const msgMap: Record<string, JobMessage[]> = {};
-      (msgData || []).forEach((m: any) => {
-        if (!msgMap[m.assignment_id]) msgMap[m.assignment_id] = [];
-        msgMap[m.assignment_id].push(m as JobMessage);
-      });
-      setMessages(msgMap);
-
-      const noteMap: Record<string, FieldJobNote[]> = {};
-      (noteData || []).forEach((n: any) => {
-        if (!noteMap[n.assignment_id]) noteMap[n.assignment_id] = [];
-        noteMap[n.assignment_id].push(n as FieldJobNote);
-      });
-      setNotes(noteMap);
-
-      const scoreMap: Record<string, FieldJobScore> = {};
-      (scoreData || []).forEach((s: any) => { scoreMap[s.assignment_id] = s as FieldJobScore; });
-      setJobScores(scoreMap);
-
-      const today = localWorkDate();
       setTodayAttendance((attData || []).find((a: any) => a.work_date === today) as FieldAttendance | null || null);
     } catch (err: any) {
       setError(err.message || 'Failed to load field staff data');
@@ -193,6 +167,38 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     }
   }, [employee]);
+
+  const loadJobDetail = useCallback(async (assignmentId: string) => {
+    const [
+      { data: aRow },
+      { data: tData },
+      { data: ciData },
+      { data: eData },
+      { data: msgData },
+      { data: noteData },
+      { data: scoreData },
+    ] = await Promise.all([
+      supabase.from('field_assignments').select('*').eq('id', assignmentId).maybeSingle(),
+      supabase.from('field_assignment_tasks').select('*').eq('assignment_id', assignmentId),
+      supabase.from('field_check_ins').select('*').eq('assignment_id', assignmentId).maybeSingle(),
+      supabase.from('field_evidence').select('*').eq('assignment_id', assignmentId),
+      supabase.from('field_job_messages').select('*').eq('assignment_id', assignmentId).order('created_at', { ascending: true }),
+      supabase.from('field_job_notes').select('*').eq('assignment_id', assignmentId).order('created_at', { ascending: true }),
+      supabase.from('field_job_scores').select('*').eq('assignment_id', assignmentId).maybeSingle(),
+    ]);
+
+    if (aRow) {
+      const row = aRow as FieldAssignment;
+      assignmentStatusRef.current[row.id] = row.status;
+      setAssignments(prev => prev.some(a => a.id === row.id) ? prev.map(a => a.id === row.id ? row : a) : [row, ...prev]);
+    }
+    if (tData) setTasks(prev => ({ ...prev, [assignmentId]: tData as FieldAssignmentTask[] }));
+    if (ciData) setCheckIns(prev => ({ ...prev, [assignmentId]: ciData as FieldCheckIn }));
+    if (eData) setEvidence(prev => ({ ...prev, [assignmentId]: eData as FieldEvidence[] }));
+    if (msgData) setMessages(prev => ({ ...prev, [assignmentId]: msgData as JobMessage[] }));
+    if (noteData) setNotes(prev => ({ ...prev, [assignmentId]: noteData as FieldJobNote[] }));
+    if (scoreData) setJobScores(prev => ({ ...prev, [assignmentId]: scoreData as FieldJobScore }));
+  }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -259,33 +265,76 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
   }, [employee]);
 
   const processSyncQueue = useCallback(async () => {
-    const queue = getQueue().filter(i => i.status === 'pending' || i.status === 'failed');
-    for (const item of queue) {
-      updateQueueItem(item.id, { status: 'syncing', attempts: item.attempts + 1 });
-      try {
-        let res;
-        if (item.operation === 'update') {
-          res = await supabase.from(item.table).update(item.payload).eq('id', item.recordId);
-        } else {
-          res = await supabase.from(item.table).insert(item.payload);
+    if (syncingRef.current) return;
+    syncingRef.current = true;
+    try {
+      const queue = getQueue().filter(i =>
+        (i.status === 'pending' || i.status === 'failed') && isSyncDue(i)
+      );
+      for (const item of queue) {
+        if (item.attempts >= MAX_SYNC_ATTEMPTS) continue;
+        updateQueueItem(item.id, {
+          status: 'syncing',
+          attempts: item.attempts + 1,
+          lastAttemptAt: new Date().toISOString(),
+        });
+        try {
+          const payload = { ...item.payload };
+          if (item.photoBlobId) {
+            const photo = await getQueuedPhoto(item.photoBlobId);
+            if (!photo) throw new Error('Photo not found locally');
+            const path = item.photoStoragePath || `field-sync/${item.id}`;
+            const { data: uploadData, error: uploadErr } = await supabase.storage
+              .from('employee-photos')
+              .upload(path, photo.blob, { upsert: true, contentType: photo.type });
+            if (uploadErr) throw uploadErr;
+            const { data: urlData } = supabase.storage.from('employee-photos').getPublicUrl(uploadData.path);
+            if (item.table === 'field_check_ins') payload.checkin_photo_url = urlData.publicUrl;
+            else payload.photo_url = urlData.publicUrl;
+          }
+          let res;
+          if (item.operation === 'update') {
+            res = await supabase.from(item.table).update(payload).eq('id', item.recordId);
+          } else {
+            res = await supabase.from(item.table).insert(payload);
+          }
+          if (res.error) throw res.error;
+          if (item.photoBlobId) await removeQueuedPhoto(item.photoBlobId);
+          removeQueueItem(item.id);
+        } catch {
+          updateQueueItem(item.id, { status: 'failed' });
         }
-        if (res.error) throw res.error;
-        removeQueueItem(item.id);
-      } catch {
-        updateQueueItem(item.id, { status: 'failed' });
       }
+      setPendingSync(getPendingCount());
+    } finally {
+      syncingRef.current = false;
     }
-    setPendingSync(getPendingCount());
   }, []);
 
-  useEffect(() => { if (online) processSyncQueue(); }, [online, processSyncQueue]);
+  useEffect(() => {
+    if (!online) return;
+    void processSyncQueue();
+    const timer = window.setInterval(() => { void processSyncQueue(); }, 5000);
+    return () => window.clearInterval(timer);
+  }, [online, processSyncQueue]);
+
+  const queueOrWarn = useCallback((item: Parameters<typeof enqueueSync>[0]) => {
+    const queued = enqueueSync(item);
+    if (!queued) {
+      pushToast({ type: 'rejection', title: 'Not saved', body: 'Could not store this change on the device.' });
+      return false;
+    }
+    setPendingSync(getPendingCount());
+    return true;
+  }, []);
 
   const writeOrQueue = useCallback(async (
     table: string, operation: 'update' | 'insert', recordId: string, payload: Record<string, unknown>,
   ) => {
     if (!navigator.onLine) {
-      enqueueSync({ table, operation, recordId, payload });
-      setPendingSync(getPendingCount());
+      if (!queueOrWarn({ table, operation, recordId, payload })) {
+        throw new Error('Not saved');
+      }
       return;
     }
     try {
@@ -295,10 +344,11 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
         await supabase.from(table).insert(payload);
       }
     } catch {
-      enqueueSync({ table, operation, recordId, payload });
-      setPendingSync(getPendingCount());
+      if (!queueOrWarn({ table, operation, recordId, payload })) {
+        throw new Error('Not saved');
+      }
     }
-  }, []);
+  }, [queueOrWarn]);
 
   const logJobEvent = useCallback(async (
     assignmentId: string,
@@ -316,11 +366,11 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       note: extra?.note ?? null,
     };
     if (!navigator.onLine) {
-      enqueueSync({ table: 'field_job_events', operation: 'insert', recordId: `temp_${Date.now()}`, payload });
+      queueOrWarn({ table: 'field_job_events', operation: 'insert', recordId: `temp_${Date.now()}`, payload });
       return;
     }
     try { await supabase.from('field_job_events').insert(payload); } catch { /* best-effort */ }
-  }, [employee]);
+  }, [employee, queueOrWarn]);
 
   const updateAssignmentStatus = useCallback(async (id: string, status: FieldAssignment['status']) => {
     setAssignments(prev => prev.map(a => a.id === id ? { ...a, status } : a));
@@ -360,11 +410,12 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
     setTasks(prev => ({ ...prev, [assignmentId]: [...(prev[assignmentId] || []), newTask] }));
 
     if (!navigator.onLine) {
-      enqueueSync({
+      if (!queueOrWarn({
         table: 'field_assignment_tasks', operation: 'insert', recordId: tempId,
         payload: { assignment_id: assignmentId, task_text: text, sort_order: 999 },
-      });
-      setPendingSync(getPendingCount());
+      })) {
+        setTasks(prev => ({ ...prev, [assignmentId]: (prev[assignmentId] || []).filter(t => t.id !== tempId) }));
+      }
       return;
     }
     try {
@@ -378,7 +429,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
         }));
       }
     } catch { /* optimistic — will reconcile on next refresh */ }
-  }, [employee]);
+  }, [employee, queueOrWarn]);
 
   const checkIn = useCallback(async (assignmentId: string, lat: number, lng: number, photoUrl?: string) => {
     if (!employee) return;
@@ -388,8 +439,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       checkin_photo_url: photoUrl || null,
     };
     if (!navigator.onLine) {
-      enqueueSync({ table: 'field_check_ins', operation: 'insert', recordId: 'temp', payload });
-      setPendingSync(getPendingCount());
+      if (!queueOrWarn({ table: 'field_check_ins', operation: 'insert', recordId: 'temp', payload })) return;
       const tempCi: FieldCheckIn = {
         id: 'temp', assignment_id: assignmentId, employee_id: employee.id,
         checkin_time: payload.checkin_time, checkout_time: null,
@@ -402,18 +452,17 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       const { data } = await supabase.from('field_check_ins').insert(payload).select('*').single();
       if (data) setCheckIns(prev => ({ ...prev, [assignmentId]: data as FieldCheckIn }));
     } catch { /* ignore */ }
-  }, [employee]);
+  }, [employee, queueOrWarn]);
 
   const checkOut = useCallback(async (assignmentId: string, lat: number, lng: number) => {
     const ci = checkIns[assignmentId];
     if (!ci) return;
     setCheckIns(prev => ({ ...prev, [assignmentId]: { ...ci, checkout_time: new Date().toISOString() } }));
     if (!navigator.onLine) {
-      enqueueSync({
+      queueOrWarn({
         table: 'field_check_ins', operation: 'update', recordId: ci.id,
         payload: { checkout_time: new Date().toISOString(), latitude: lat, longitude: lng },
       });
-      setPendingSync(getPendingCount());
       return;
     }
     try {
@@ -421,7 +470,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
         checkout_time: new Date().toISOString(), latitude: lat, longitude: lng,
       }).eq('id', ci.id);
     } catch { /* ignore */ }
-  }, [checkIns]);
+  }, [checkIns, queueOrWarn]);
 
   const uploadEvidence = useCallback(async (assignmentId: string, photoUrl: string, photoType: 'before' | 'after') => {
     if (!employee) return;
@@ -437,8 +486,12 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       photo_url: photoUrl, photo_type: photoType,
     };
     if (!navigator.onLine) {
-      enqueueSync({ table: 'field_evidence', operation: 'insert', recordId: tempId, payload });
-      setPendingSync(getPendingCount());
+      if (!queueOrWarn({ table: 'field_evidence', operation: 'insert', recordId: tempId, payload })) {
+        setEvidence(prev => ({
+          ...prev,
+          [assignmentId]: (prev[assignmentId] || []).filter(e => e.id !== tempId),
+        }));
+      }
       return;
     }
     try {
@@ -450,7 +503,66 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
         }));
       }
     } catch { /* ignore */ }
-  }, [employee]);
+  }, [employee, queueOrWarn]);
+
+  const uploadEvidenceFile = useCallback(async (assignmentId: string, file: File, photoType: 'before' | 'after') => {
+    if (!employee) return;
+    const tempId = `temp_${Date.now()}`;
+    const preview = URL.createObjectURL(file);
+    const tempEv: FieldEvidence = {
+      id: tempId, assignment_id: assignmentId, employee_id: employee.id,
+      photo_url: preview, photo_type: photoType, created_at: new Date().toISOString(),
+    };
+    setEvidence(prev => ({ ...prev, [assignmentId]: [...(prev[assignmentId] || []), tempEv] }));
+
+    const ext = file.name.split('.').pop() || 'jpg';
+    const path = `field-evidence/${assignmentId}/${photoType}/${Date.now()}.${ext}`;
+
+    const queueLocal = async () => {
+      const blobId = await storeQueuedPhoto(file, file.name);
+      const queued = queueOrWarn({
+        table: 'field_evidence',
+        operation: 'insert',
+        recordId: tempId,
+        payload: { assignment_id: assignmentId, employee_id: employee.id, photo_type: photoType },
+        photoBlobId: blobId,
+        photoStoragePath: path,
+      });
+      if (!queued) {
+        await removeQueuedPhoto(blobId);
+        setEvidence(prev => ({
+          ...prev,
+          [assignmentId]: (prev[assignmentId] || []).filter(e => e.id !== tempId),
+        }));
+        throw new Error('Not saved');
+      }
+    };
+
+    if (!navigator.onLine) {
+      await queueLocal();
+      return;
+    }
+    try {
+      const { data: uploadData, error: uploadErr } = await supabase.storage
+        .from('employee-photos')
+        .upload(path, file, { upsert: true });
+      if (uploadErr) throw uploadErr;
+      const { data: urlData } = supabase.storage.from('employee-photos').getPublicUrl(uploadData.path);
+      const payload = {
+        assignment_id: assignmentId, employee_id: employee.id,
+        photo_url: urlData.publicUrl, photo_type: photoType,
+      };
+      const { data } = await supabase.from('field_evidence').insert(payload).select('*').single();
+      if (data) {
+        setEvidence(prev => ({
+          ...prev,
+          [assignmentId]: (prev[assignmentId] || []).map(e => e.id === tempId ? data as FieldEvidence : e),
+        }));
+      }
+    } catch {
+      await queueLocal();
+    }
+  }, [employee, queueOrWarn]);
 
   const deleteEvidence = useCallback(async (evidenceId: string) => {
     setEvidence(prev => {
@@ -461,27 +573,61 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
     await supabase.from('field_evidence').delete().eq('id', evidenceId);
   }, []);
 
-  const reportIncident = useCallback(async (incident: Omit<FieldIncident, 'id' | 'employee_id' | 'status' | 'created_at'>) => {
+  const reportIncident = useCallback(async (
+    incident: Omit<FieldIncident, 'id' | 'employee_id' | 'status' | 'created_at'>,
+    photoFile?: File | null,
+  ) => {
     if (!employee) return;
     const tempId = `temp_${Date.now()}`;
+    const preview = photoFile ? URL.createObjectURL(photoFile) : incident.photo_url;
     const tempInc: FieldIncident = {
-      ...incident, id: tempId, employee_id: employee.id, status: 'open', created_at: new Date().toISOString(),
+      ...incident, photo_url: preview, id: tempId, employee_id: employee.id, status: 'open', created_at: new Date().toISOString(),
     };
     setIncidents(prev => [tempInc, ...prev]);
 
-    const payload = { ...incident, employee_id: employee.id, status: 'open' as const };
+    const payload = { ...incident, employee_id: employee.id, status: 'open' as const, photo_url: photoFile ? null : incident.photo_url };
+    const queueLocal = async () => {
+      let photoBlobId: string | undefined;
+      let photoStoragePath: string | undefined;
+      if (photoFile) {
+        photoBlobId = await storeQueuedPhoto(photoFile, photoFile.name);
+        const ext = photoFile.name.split('.').pop() || 'jpg';
+        photoStoragePath = `field-incidents/${Date.now()}.${ext}`;
+      }
+      const queued = queueOrWarn({
+        table: 'field_incidents', operation: 'insert', recordId: tempId, payload,
+        photoBlobId, photoStoragePath,
+      });
+      if (!queued) {
+        if (photoBlobId) await removeQueuedPhoto(photoBlobId);
+        setIncidents(prev => prev.filter(i => i.id !== tempId));
+        throw new Error('Not saved');
+      }
+    };
+
     if (!navigator.onLine) {
-      enqueueSync({ table: 'field_incidents', operation: 'insert', recordId: tempId, payload });
-      setPendingSync(getPendingCount());
+      await queueLocal();
       return;
     }
     try {
+      if (photoFile) {
+        const ext = photoFile.name.split('.').pop() || 'jpg';
+        const path = `field-incidents/${Date.now()}.${ext}`;
+        const { data: uploadData, error: uploadErr } = await supabase.storage
+          .from('employee-photos')
+          .upload(path, photoFile, { upsert: true });
+        if (uploadErr) throw uploadErr;
+        const { data: urlData } = supabase.storage.from('employee-photos').getPublicUrl(uploadData.path);
+        payload.photo_url = urlData.publicUrl;
+      }
       const { data } = await supabase.from('field_incidents').insert(payload).select('*').single();
       if (data) {
         setIncidents(prev => [data as FieldIncident, ...prev.filter(i => i.id !== tempId)]);
       }
-    } catch { /* ignore */ }
-  }, [employee]);
+    } catch {
+      await queueLocal();
+    }
+  }, [employee, queueOrWarn]);
 
   const clockIn = useCallback(async (lat?: number, lng?: number) => {
     if (!employee) return;
@@ -500,8 +646,10 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       latitude: lat || null, longitude: lng || null, status: status as FieldAttendance['status'],
     };
     if (!navigator.onLine) {
-      enqueueSync({ table: 'field_attendance', operation: 'insert', recordId: 'temp', payload });
-      setPendingSync(getPendingCount());
+      if (!queueOrWarn({ table: 'field_attendance', operation: 'insert', recordId: 'temp', payload })) {
+        setTodayAttendance(null);
+        throw new Error('Not saved');
+      }
       return;
     }
     const { data, error } = await supabase.from('field_attendance').upsert(payload, { onConflict: 'employee_id,work_date' }).select('*').single();
@@ -510,7 +658,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       throw new Error(error.message);
     }
     if (data) setTodayAttendance(data as FieldAttendance);
-  }, [employee]);
+  }, [employee, queueOrWarn]);
 
   const clockOut = useCallback(async (lat?: number, lng?: number) => {
     if (!employee || !todayAttendance) return;
@@ -518,11 +666,10 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
     setTodayAttendance(prev => prev ? { ...prev, clock_out: nowIso } : null);
 
     if (!navigator.onLine) {
-      enqueueSync({
+      queueOrWarn({
         table: 'field_attendance', operation: 'update', recordId: todayAttendance.id,
         payload: { clock_out: nowIso, latitude: lat || null, longitude: lng || null },
       });
-      setPendingSync(getPendingCount());
       return;
     }
     try {
@@ -530,7 +677,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
         clock_out: nowIso, latitude: lat || null, longitude: lng || null,
       }).eq('id', todayAttendance.id);
     } catch { /* ignore */ }
-  }, [employee, todayAttendance]);
+  }, [employee, todayAttendance, queueOrWarn]);
 
   // === NEW: Job messaging ===
   const sendMessage = useCallback(async (assignmentId: string, body: string) => {
@@ -550,8 +697,12 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       sender_name: employee.full_name, body,
     };
     if (!navigator.onLine) {
-      enqueueSync({ table: 'field_job_messages', operation: 'insert', recordId: tempId, payload });
-      setPendingSync(getPendingCount());
+      if (!queueOrWarn({ table: 'field_job_messages', operation: 'insert', recordId: tempId, payload })) {
+        setMessages(prev => ({
+          ...prev,
+          [assignmentId]: (prev[assignmentId] || []).filter(m => m.id !== tempId),
+        }));
+      }
       return;
     }
     try {
@@ -563,7 +714,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
         }));
       }
     } catch { /* ignore */ }
-  }, [employee]);
+  }, [employee, queueOrWarn]);
 
   // === NEW: Job notes ===
   const addNote = useCallback(async (assignmentId: string, noteText: string, photoUrl?: string) => {
@@ -583,8 +734,12 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       note_text: noteText, photo_url: photoUrl || null,
     };
     if (!navigator.onLine) {
-      enqueueSync({ table: 'field_job_notes', operation: 'insert', recordId: tempId, payload });
-      setPendingSync(getPendingCount());
+      if (!queueOrWarn({ table: 'field_job_notes', operation: 'insert', recordId: tempId, payload })) {
+        setNotes(prev => ({
+          ...prev,
+          [assignmentId]: (prev[assignmentId] || []).filter(n => n.id !== tempId),
+        }));
+      }
       return;
     }
     try {
@@ -596,7 +751,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
         }));
       }
     } catch { /* ignore */ }
-  }, [employee]);
+  }, [employee, queueOrWarn]);
 
   // === NEW: Pause / Resume job ===
   const pauseJob = useCallback(async (assignmentId: string, reason: string) => {
@@ -641,12 +796,13 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
   // === Geofence auto-status + ETA tracking ===
   const geofenceStateRef = useRef<Record<string, boolean>>({});
   const lastPingTimeRef = useRef<Record<string, number>>({});
+  const lastPingCoordsRef = useRef<Record<string, Coords>>({});
   const lastEtaRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     if (!employee) return;
     const trackableJobs = assignments.filter(a =>
-      ['assigned', 'accepted', 'in_progress'].includes(a.status) &&
+      ['assigned', 'accepted'].includes(a.status) &&
       a.latitude != null && a.longitude != null
     );
     if (trackableJobs.length === 0) return;
@@ -662,10 +818,13 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
         const wasInside = geofenceStateRef.current[job.id] ?? false;
         const distMeters = haversineMeters(coords, target);
 
-        // Send location ping every 30 seconds per job
         const lastPing = lastPingTimeRef.current[job.id] ?? 0;
-        if (now - lastPing > 30000) {
+        const lastCoords = lastPingCoordsRef.current[job.id];
+        const moved = !lastCoords || haversineMeters(lastCoords, coords) >= 50;
+        const stale = now - lastPing >= 60000;
+        if (moved || stale) {
           lastPingTimeRef.current[job.id] = now;
+          lastPingCoordsRef.current[job.id] = coords;
           await sendLocationPing(job.id, coords.lat, coords.lng, battery, coords.heading, coords.speed);
         }
 
@@ -716,7 +875,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
           }
         }
       }
-    });
+    }, undefined, { enableHighAccuracy: false });
 
     return () => { stopWatch?.(); };
   }, [employee, assignments, sendLocationPing, logJobEvent]);
@@ -725,9 +884,9 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
     <FieldStaffContext.Provider value={{
       assignments, tasks, checkIns, evidence, incidents, attendance,
       checklistTemplates, messages, notes, jobScores,
-      loading, error, online, pendingSync, refresh,
+      loading, error, online, pendingSync, refresh, loadJobDetail,
       updateAssignmentStatus, saveSignature, toggleTask, addTask,
-      checkIn, checkOut, uploadEvidence, deleteEvidence,
+      checkIn, checkOut, uploadEvidence, uploadEvidenceFile, deleteEvidence,
       reportIncident, clockIn, clockOut, todayAttendance,
       sendMessage, addNote, pauseJob, resumeJob, sendLocationPing, logJobEvent,
     }}>

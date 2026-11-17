@@ -1,5 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
+import { sendAppEmail } from "../_shared/emailDispatch.ts";
 
 function buildInviteEmailHtml(referrerName: string, referralCode: string, signupUrl: string): string {
   return `<!DOCTYPE html>
@@ -142,55 +143,18 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // Send the invitation email via Resend
     let emailSent = false;
     let emailError: string | null = null;
-    const resendKey = Deno.env.get("RESEND_API_KEY");
-
-    if (resendKey) {
-      const senders = [
-        "AlphaTek Nexus <noreply@alphateknexus.com>",
-        "AlphaTek Nexus <onboarding@resend.dev>",
-      ];
-      for (const from of senders) {
-        try {
-          const resendRes = await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: {
-              "Authorization": `Bearer ${resendKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              from,
-              to: [recipientEmail],
-              subject: `${referrerName} invited you to AlphaTek Nexus`,
-              html: buildInviteEmailHtml(referrerName, referralCode, appUrl),
-              text: buildInviteEmailText(referrerName, referralCode, appUrl),
-            }),
-          });
-
-          if (resendRes.ok) {
-            emailSent = true;
-            emailError = null;
-            break;
-          }
-          const body = await resendRes.text();
-          // Domain-not-verified / sender rejected → try the next sender
-          if (resendRes.status === 422 || resendRes.status === 403) {
-            emailError = body;
-            continue;
-          }
-          // Any other failure is not sender-related — stop trying
-          emailError = body;
-          break;
-        } catch (err) {
-          emailError = "Email delivery error";
-          console.error("Email send error:", err instanceof Error ? err.message : err);
-          break;
-        }
-      }
+    const sent = await sendAppEmail({
+      to: recipientEmail,
+      subject: `${referrerName} invited you to AlphaTek Nexus`,
+      html: buildInviteEmailHtml(referrerName, referralCode, appUrl),
+      text: buildInviteEmailText(referrerName, referralCode, appUrl),
+    }, supabase);
+    if (sent.ok) {
+      emailSent = true;
     } else {
-      emailError = "Resend API key not configured";
+      emailError = sent.error || "Email delivery failed";
     }
 
     // Log the invitation

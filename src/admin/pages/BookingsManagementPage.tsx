@@ -41,7 +41,6 @@ interface BookingDetails {
   business_registration_number?: string;
   tin?: string;
   position?: string;
-  whatsapp?: string;
   address?: string;
   country?: string;
   website?: string;

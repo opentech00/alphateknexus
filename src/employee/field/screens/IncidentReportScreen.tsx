@@ -4,7 +4,6 @@ import {
   Wrench, ShieldAlert, MessageSquare, Package, HelpCircle,
 } from 'lucide-react';
 import { useFieldStaff } from '../FieldStaffContext';
-import { supabase } from '../../lib/supabase';
 import type { FieldIncident } from '../types';
 
 const INCIDENT_TYPES: { value: FieldIncident['incident_type']; label: string; icon: typeof Wrench }[] = [
@@ -20,7 +19,7 @@ export function IncidentReportScreen({ onBack }: { onBack: () => void }) {
   const [type, setType] = useState<FieldIncident['incident_type']>('Equipment Issue');
   const [description, setDescription] = useState('');
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -28,22 +27,9 @@ export function IncidentReportScreen({ onBack }: { onBack: () => void }) {
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploading(true);
-    try {
-      const ext = file.name.split('.').pop();
-      const path = `field-incidents/${Date.now()}.${ext}`;
-      const { data: uploadData, error: uploadErr } = await supabase.storage
-        .from('employee-photos')
-        .upload(path, file, { upsert: true });
-      if (uploadErr) throw uploadErr;
-      const { data: urlData } = supabase.storage.from('employee-photos').getPublicUrl(uploadData.path);
-      setPhotoUrl(urlData.publicUrl);
-    } catch (err: any) {
-      alert(`Upload failed: ${err.message}`);
-    } finally {
-      setUploading(false);
-      if (photoInputRef.current) photoInputRef.current.value = '';
-    }
+    setPhotoFile(file);
+    setPhotoUrl(URL.createObjectURL(file));
+    if (photoInputRef.current) photoInputRef.current.value = '';
   };
 
   const handleSubmit = async () => {
@@ -53,12 +39,12 @@ export function IncidentReportScreen({ onBack }: { onBack: () => void }) {
       await reportIncident({
         incident_type: type,
         description: description.trim(),
-        photo_url: photoUrl,
+        photo_url: photoFile ? null : photoUrl,
         assignment_id: null,
-      });
+      }, photoFile);
       setDone(true);
     } catch (err: any) {
-      alert(`Failed to report: ${err.message}`);
+      alert(err.message === 'Not saved' ? 'Not saved' : `Failed to report: ${err.message}`);
     } finally {
       setSubmitting(false);
     }
@@ -143,7 +129,7 @@ export function IncidentReportScreen({ onBack }: { onBack: () => void }) {
             <div className="relative">
               <img src={photoUrl} alt="" className="w-full rounded-xl max-h-48 object-cover" />
               <button
-                onClick={() => setPhotoUrl(null)}
+                onClick={() => { setPhotoUrl(null); setPhotoFile(null); }}
                 className="absolute top-2 right-2 w-7 h-7 bg-black/60 rounded-full flex items-center justify-center text-white"
               >
                 ×
@@ -152,17 +138,10 @@ export function IncidentReportScreen({ onBack }: { onBack: () => void }) {
           ) : (
             <button
               onClick={() => photoInputRef.current?.click()}
-              disabled={uploading}
-              className="w-full flex flex-col items-center gap-2 border-2 border-dashed border-slate-300 rounded-xl py-8 text-slate-400 hover:bg-slate-50 transition-colors disabled:opacity-50"
+              className="w-full flex flex-col items-center gap-2 border-2 border-dashed border-slate-300 rounded-xl py-8 text-slate-400 hover:bg-slate-50 transition-colors"
             >
-              {uploading ? (
-                <Loader2 className="w-6 h-6 animate-spin" />
-              ) : (
-                <>
-                  <Camera className="w-6 h-6" />
-                  <span className="text-sm">Take Photo</span>
-                </>
-              )}
+              <Camera className="w-6 h-6" />
+              <span className="text-sm">Take Photo</span>
             </button>
           )}
           <input

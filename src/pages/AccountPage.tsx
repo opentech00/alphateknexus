@@ -683,7 +683,7 @@ export function AccountPage({ onNavigate, onQuickBook }: AccountPageProps) {
 
     if (phoneOtpSent && pendingPhone === nextPhone.value.e164) {
       if (!/^\d{6}$/.test(phoneOtp)) {
-        setEditError('Enter the 6-digit WhatsApp code.');
+        setEditError('Enter the 6-digit verification code.');
         setSaving(false);
         return;
       }
@@ -816,7 +816,7 @@ export function AccountPage({ onNavigate, onQuickBook }: AccountPageProps) {
               {profile?.phone_verified_at && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium">
                   <CheckCircle2 className="w-3 h-3" />
-                  WhatsApp verified
+                  Phone verified
                 </span>
               )}
               <button
@@ -972,7 +972,7 @@ export function AccountPage({ onNavigate, onQuickBook }: AccountPageProps) {
                 onCountryChange={(digits) => { setCountryDigits(digits); setPhoneOtpSent(false); setPhoneOtp(''); }}
                 onLocalChange={(value) => { setLocalPhone(value); setPhoneOtpSent(false); setPhoneOtp(''); }}
                 disabled={saving}
-                hint="Changing this number sends a one-time WhatsApp code to confirm it."
+                hint="Changing this number sends a one-time SMS code to confirm it."
               />
               {profile?.phone_verified_at && (
                 <p className="mt-1 text-xs text-emerald-600 flex items-center gap-1">
@@ -981,7 +981,7 @@ export function AccountPage({ onNavigate, onQuickBook }: AccountPageProps) {
               )}
               {phoneOtpSent && (
                 <div className="mt-3">
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">WhatsApp code</label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">Verification code</label>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -991,7 +991,7 @@ export function AccountPage({ onNavigate, onQuickBook }: AccountPageProps) {
                     placeholder="6-digit code"
                     className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                   />
-                  <p className="mt-1 text-xs text-slate-500">Enter the code sent to your WhatsApp, then save again.</p>
+                  <p className="mt-1 text-xs text-slate-500">Enter the SMS code sent to this number, then save again.</p>
                 </div>
               )}
             </div>

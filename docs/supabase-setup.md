@@ -144,9 +144,13 @@ Campaign email and push delivery
 
 Campaigns use the notification outbox and always honor each client's **Offers & marketing** preference plus their email, push, and in-app channel toggles.
 
-Set these as Supabase Edge Function secrets:
+Configure email and SMS in **Admin → Settings → Messaging** (Resend, Amazon SES, or SendGrid; Twilio, Africa's Talking, or Termii). Keys are encrypted server-side.
 
-- `RESEND_API_KEY` — email delivery
+Optional Edge Function secret fallbacks (dashboard keys win when both exist):
+
+- `RESEND_API_KEY` — Resend fallback if no dashboard email key is saved
+- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` — SMS fallback
+- `MESSAGING_SECRETS_KEY` — AES key for dashboard credentials (falls back to `PHONE_OTP_PEPPER`)
 - `APP_URL=https://alphateknexus.vercel.app` — CTA, push, and preference links
 - `FCM_SERVICE_ACCOUNT_JSON` — preferred Firebase service-account JSON for FCM HTTP v1
 - `FCM_SERVER_KEY` — optional legacy fallback only
@@ -161,31 +165,24 @@ supabase functions deploy send-notification
 
 Native push permission is requested only when the user enables Push Notifications in settings. Android uses separate `general` and `marketing` notification channels. Campaign performance records unique banner views, CTA clicks, and dismissals without exposing service-role credentials to the client.
 
-WhatsApp Cloud API (optional, not used at signup)
+Client sign-up collects a unique E.164 phone. When **SMS OTP** is on in Messaging and an SMS provider is configured, the 6-digit code is sent by SMS (never shown in the app, never `VITE_*`, never Vercel). Email verification uses the Messaging email provider the same way.
 
-Client sign-up collects a unique E.164 phone and verifies **email** (Resend). WhatsApp OTP is not sent on create-account.
+- `PHONE_OTP_PEPPER` — long random string used to hash OTP codes at rest (Edge Function secret)
+- `MESSAGING_SECRETS_KEY` — optional dedicated AES key for provider credentials
 
-Phone change on the account page can still use WhatsApp if these Edge Function secrets are set (never `VITE_*`, never Vercel):
-
-- `WHATSAPP_TOKEN` — Meta Cloud API access token
-- `WHATSAPP_PHONE_NUMBER_ID` — sending phone number ID from the Meta developer app
-- `WHATSAPP_TEMPLATE_NAME` — approved Authentication template name
-- `WHATSAPP_TEMPLATE_LANG` — template language code (for example `en`)
-- `PHONE_OTP_PEPPER` — long random string used to hash OTP codes at rest
-- Optional: `WHATSAPP_TEMPLATE_BUTTON=0` if the template has a body parameter only (no copy-code / URL button)
-
-Approve a template similar to: “Your {{1}} AlphaTek Nexus code. It expires in 10 minutes. Do not share it.”
-
-Signup is not blocked if Meta is unconfigured. **Require WhatsApp phone verification** in Portal Settings defaults off.
+Signup only gates OTP when the matching provider is actually configured, so users are not stuck.
 
 After changing these functions:
 
 ```bash
 supabase db push --project-ref "$SUPABASE_PROJECT_REF"
+supabase functions deploy manage-messaging
 supabase functions deploy create-account
-supabase functions deploy send-whatsapp-otp
-supabase functions deploy verify-whatsapp-otp
+supabase functions deploy send-phone-otp
+supabase functions deploy verify-phone-otp
 supabase functions deploy change-phone-otp
+supabase functions deploy send-verification-code
+supabase functions deploy send-notification
 ```
 
 Optional: Running Supabase locally

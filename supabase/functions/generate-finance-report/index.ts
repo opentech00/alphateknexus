@@ -1,5 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
+import { sendAppEmail } from "../_shared/emailDispatch.ts";
 
 function fmtMoney(n: number, currency = "SLE") {
   return `${currency} ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -198,39 +199,28 @@ Deno.serve(async (req: Request) => {
         const { data: userData } = await supabase.auth.admin.getUserById(userId);
         const recipientEmail = userData?.user?.email;
         if (recipientEmail) {
-          const resendKey = Deno.env.get("RESEND_API_KEY");
-          if (resendKey) {
-            const emailHtml = buildReportEmail(summary, reportType);
-            try {
-              const resendRes = await fetch("https://api.resend.com/emails", {
-                method: "POST",
-                headers: {
-                  "Authorization": `Bearer ${resendKey}`,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                  from: "AlphaTek Nexus <noreply@alphateknexus.com>",
-                  to: [recipientEmail],
-                  subject: reportType === "client_statement"
-                    ? `Your Financial Statement (${formatDate(start)} - ${formatDate(end)})`
-                    : `Weekly Finance Digest (${formatDate(start)} - ${formatDate(end)})`,
-                  html: emailHtml,
-                }),
-              });
-              if (resendRes.ok) {
-                await supabase.from("finance_reports").update({ status: "emailed" }).eq("id", report.id);
-                await supabase.from("email_log").insert({
-                  user_id: userId,
-                  recipient_email: recipientEmail,
-                  event_type: "finance_report",
-                  subject: `Financial Report ${formatDate(start)} - ${formatDate(end)}`,
-                  status: "sent",
-                  reference_id: report.id,
-                });
-              }
-            } catch (err) {
-              console.error("Report email error:", err.message);
-            }
+          const emailHtml = buildReportEmail(summary, reportType);
+          const subject = reportType === "client_statement"
+            ? `Your Financial Statement (${formatDate(start)} - ${formatDate(end)})`
+            : `Weekly Finance Digest (${formatDate(start)} - ${formatDate(end)})`;
+          const sent = await sendAppEmail({
+            to: recipientEmail,
+            subject,
+            html: emailHtml,
+            text: subject,
+          }, supabase);
+          if (sent.ok) {
+            await supabase.from("finance_reports").update({ status: "emailed" }).eq("id", report.id);
+            await supabase.from("email_log").insert({
+              user_id: userId,
+              recipient_email: recipientEmail,
+              event_type: "finance_report",
+              subject: `Financial Report ${formatDate(start)} - ${formatDate(end)}`,
+              status: "sent",
+              reference_id: report.id,
+            });
+          } else {
+            console.error("Report email error:", sent.error);
           }
         }
       }

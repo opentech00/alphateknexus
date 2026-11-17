@@ -12,6 +12,8 @@ import { MobileProfilePage } from './MobileProfilePage';
 import { MobileServicesPage } from './MobileServicesPage';
 import { useHaptics } from '../../hooks/useHaptics';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDueInvoices } from '../../hooks/useDueInvoices';
+import { supabase } from '../../lib/supabase';
 
 type MobilePage = 'home' | 'bookings' | 'wallet' | 'profile' | 'services';
 
@@ -52,27 +54,62 @@ const PAGE_TITLE: Record<MobilePage, string> = {
   services: 'All Services',
 };
 
+function TabBadge({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <span className="absolute -top-0.5 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[9px] font-bold leading-4 text-center">
+      {count > 9 ? '9+' : count}
+    </span>
+  );
+}
 
 export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebook, onQuickBook }: Props) {
   const { url: logoUrl } = useAppLogo();
-  const { profile } = useAuth();
+  const { profile, user } = useAuth();
   const { vibrate } = useHaptics();
+  const { count: dueCount } = useDueInvoices();
   const [mobilePage, setMobilePage] = useState<MobilePage>(() => shellTabForPage(page));
-  const [pageKey, setPageKey] = useState(0);
+  const [payTab, setPayTab] = useState<PayTab>(() => payTabForPage(page));
   const [openedBookingId, setOpenedBookingId] = useState<string | null>(null);
+  const [lastBookingId, setLastBookingId] = useState<string | null>(null);
+  const [visited, setVisited] = useState<Record<MobilePage, boolean>>({
+    home: true,
+    bookings: false,
+    wallet: false,
+    profile: false,
+    services: false,
+  });
+  const [activeBookingCount, setActiveBookingCount] = useState(0);
   const skipPageSync = useRef(true);
+
+  useEffect(() => {
+    setVisited((v) => (v[mobilePage] ? v : { ...v, [mobilePage]: true }));
+  }, [mobilePage]);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      const { count } = await supabase
+        .from('bookings')
+        .select('id', { count: 'exact', head: true })
+        .is('deleted_at', null)
+        .in('status', ['pending', 'confirmed', 'in_progress']);
+      if (!cancelled) setActiveBookingCount(count || 0);
+    })();
+    return () => { cancelled = true; };
+  }, [user, mobilePage]);
 
   useEffect(() => {
     if (skipPageSync.current) {
       skipPageSync.current = false;
       return;
     }
-    setOpenedBookingId(null);
-    setMobilePage(shellTabForPage(page));
-    setPageKey((k) => k + 1);
+    const next = shellTabForPage(page);
+    setMobilePage(next);
+    if (next === 'wallet') setPayTab(payTabForPage(page));
   }, [page]);
 
-  // Edge swipe-to-back gesture tracking
   const touchStartX = useRef(0);
   const touchStartY = useRef(0);
 
@@ -87,8 +124,12 @@ export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebo
     const deltaX = touchEndX - touchStartX.current;
     const deltaY = Math.abs(touchEndY - touchStartY.current);
 
-    // Left edge swipe (started within 30px of left edge, moved right > 80px, minimal vertical drift)
     if (touchStartX.current <= 30 && deltaX > 80 && deltaY < 50) {
+      if (openedBookingId) {
+        vibrate('medium');
+        setOpenedBookingId(null);
+        return;
+      }
       if (mobilePage !== 'home') {
         vibrate('medium');
         handleSetPage('home');
@@ -98,16 +139,26 @@ export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebo
 
   const handleSetPage = (p: MobilePage) => {
     vibrate('selection');
-    setOpenedBookingId(null);
+    if (p === 'bookings') {
+      if (mobilePage === 'bookings' && openedBookingId) {
+        setOpenedBookingId(null);
+      } else if (mobilePage !== 'bookings' && lastBookingId) {
+        setOpenedBookingId(lastBookingId);
+      }
+    }
     setMobilePage(p);
-    setPageKey(k => k + 1);
   };
 
   const handleOpenBooking = (bookingId: string) => {
     vibrate('selection');
     setOpenedBookingId(bookingId);
+    setLastBookingId(bookingId);
     setMobilePage('bookings');
-    setPageKey(k => k + 1);
+  };
+
+  const goPay = (next: PayTab) => {
+    setPayTab(next);
+    setMobilePage('wallet');
   };
 
   const focusingBooking = mobilePage === 'bookings' && !!openedBookingId;
@@ -115,20 +166,26 @@ export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebo
   const showTopBar = mobilePage !== 'home';
   const profileInitial = (profile?.full_name || profile?.email || 'U').trim().charAt(0).toUpperCase();
 
+  const badges: Partial<Record<MobilePage, number>> = {
+    bookings: activeBookingCount,
+    wallet: dueCount,
+  };
+
   return (
     <div
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       className="h-full min-h-0 w-full flex flex-col overflow-hidden bg-[#f5f8ff] dark:bg-slate-950 black:bg-black no-tap-highlight z-20"
     >
-      {/* Top Bar — fixed height, safe-area top padding */}
       {showTopBar && (
       <header className="native-topbar flex-shrink-0 z-30 bg-white/95 dark:bg-slate-900/95 black:bg-black backdrop-blur-md border-b border-slate-100 dark:border-slate-800 no-select">
         <div className="relative flex items-center justify-between px-3 pb-1.5 shell-safe-header min-h-0">
-          {/* Left: back button or logo */}
           {isSubPage ? (
             <button
-              onClick={() => handleSetPage('home')}
+              onClick={() => {
+                if (focusingBooking) setOpenedBookingId(null);
+                else handleSetPage('home');
+              }}
               className="flex items-center justify-center w-9 h-9 -ml-1 rounded-full text-slate-800 dark:text-slate-100 active:bg-slate-100 dark:active:bg-slate-800 transition-colors no-select"
               aria-label="Back"
             >
@@ -136,20 +193,14 @@ export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebo
             </button>
           ) : (
             <button onClick={() => handleSetPage('home')} className="active:scale-95 transition-transform no-select">
-              <BrandLogo
-                src={logoUrl}
-                alt="Alphatek Nexus"
-                className="h-6 w-auto"
-              />
+              <BrandLogo src={logoUrl} alt="Alphatek Nexus" className="h-6 w-auto" />
             </button>
           )}
 
-          {/* Center: page title */}
           <h1 className="absolute left-1/2 -translate-x-1/2 text-sm font-semibold text-slate-900 dark:text-slate-100 pointer-events-none truncate max-w-[46%]">
             {focusingBooking ? 'Booking' : PAGE_TITLE[mobilePage]}
           </h1>
 
-          {/* Right: notifications only */}
           <div className="flex items-center gap-2">
             <NotificationsPanel />
             <button
@@ -170,73 +221,80 @@ export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebo
       </header>
       )}
 
-      {/* Page Content — flex-1 fills remaining space, scrolls internally */}
-      <main className="flex-1 overflow-y-auto overscroll-y-contain mobile-scroll min-h-0 w-full relative z-10" key={pageKey}>
-        <div>
-          {mobilePage === 'home' && (
-            <MobileHome
-              onNavigate={(page) => {
-                if (page === 'services') handleSetPage('services');
-                else if (page === 'bookings') handleSetPage('bookings');
-                else if (page === 'account') handleSetPage('profile');
-                else if (page === 'payments' || page === 'billing' || page === 'quotes') handleSetPage('wallet');
-                else onNavigate(page);
-              }}
-              onSelectService={onSelectService}
-              onOpenBooking={handleOpenBooking}
-            />
-          )}
+      <main className="flex-1 overflow-y-auto overscroll-y-contain mobile-scroll min-h-0 w-full relative z-10">
+        <div className={mobilePage === 'home' ? '' : 'hidden'}>
+          <MobileHome
+            onNavigate={(next) => {
+              if (next === 'services') handleSetPage('services');
+              else if (next === 'bookings') handleSetPage('bookings');
+              else if (next === 'account') handleSetPage('profile');
+              else if (next === 'payments' || next === 'wallet') goPay('wallet');
+              else if (next === 'billing') goPay('bills');
+              else if (next === 'quotes') goPay('quotes');
+              else onNavigate(next);
+            }}
+            onSelectService={onSelectService}
+            onOpenBooking={handleOpenBooking}
+          />
+        </div>
 
-          {mobilePage === 'bookings' && (
+        {visited.bookings && (
+          <div className={mobilePage === 'bookings' ? '' : 'hidden'}>
             <MobileBookingsPage
-              onNavigate={(page) => {
-                if (page === 'account') handleSetPage('profile');
-                else if (page === 'subscriptions') onNavigate('smart-sort-subs');
-                else if (page === 'services') handleSetPage('services');
-                else onNavigate(page);
+              onNavigate={(next) => {
+                if (next === 'account') handleSetPage('profile');
+                else if (next === 'subscriptions') onNavigate('smart-sort-subs');
+                else if (next === 'services') handleSetPage('services');
+                else onNavigate(next);
               }}
               onRebook={onRebook}
               focusBookingId={openedBookingId}
             />
-          )}
+          </div>
+        )}
 
-          {mobilePage === 'wallet' && (
-            <div className="p-4">
-              <PaymentsHub
-                key={payTabForPage(page)}
-                initialTab={payTabForPage(page)}
-                onNavigate={(next) => {
-                  if (next === 'services') handleSetPage('services');
-                  else if (next === 'home') handleSetPage('home');
-                  else onNavigate(next);
-                }}
-                onChooseService={() => handleSetPage('services')}
-              />
-            </div>
-          )}
+        {visited.wallet && (
+          <div className={mobilePage === 'wallet' ? 'p-4' : 'hidden'}>
+            <PaymentsHub
+              tab={payTab}
+              onTabChange={setPayTab}
+              dueCount={dueCount}
+              onNavigate={(next) => {
+                if (next === 'services') handleSetPage('services');
+                else if (next === 'home') handleSetPage('home');
+                else onNavigate(next);
+              }}
+              onChooseService={() => handleSetPage('services')}
+            />
+          </div>
+        )}
 
-          {mobilePage === 'profile' && (
+        {visited.profile && (
+          <div className={mobilePage === 'profile' ? '' : 'hidden'}>
             <MobileProfilePage
               onMobileNav={handleSetPage}
               onNavigate={onNavigate}
               onQuickBook={onQuickBook}
               onRebook={onRebook}
             />
-          )}
+          </div>
+        )}
 
-          {mobilePage === 'services' && (
+        {visited.services && (
+          <div className={mobilePage === 'services' ? '' : 'hidden'}>
             <MobileServicesPage
               onSelectService={onSelectService}
-              onNavigate={(page) => {
-                if (page === 'payments' || page === 'billing' || page === 'quotes') handleSetPage('wallet');
-                else onNavigate(page);
+              onNavigate={(next) => {
+                if (next === 'payments' || next === 'wallet') goPay('wallet');
+                else if (next === 'billing') goPay('bills');
+                else if (next === 'quotes') goPay('quotes');
+                else onNavigate(next);
               }}
             />
-          )}
-        </div>
+          </div>
+        )}
       </main>
 
-      {/* Bottom Navigation — pinned in the flex column, padded above the system inset */}
       <nav className="native-tabbar flex-shrink-0 z-40 bg-white/95 dark:bg-slate-900 black:bg-black border-t border-slate-200/80 dark:border-slate-700 no-select w-full mobile-nav-pb backdrop-blur" aria-label="App">
         <div className="flex items-end justify-around px-2 pt-1 max-w-lg mx-auto w-full">
           {ALL_NAV_ITEMS.map(item => {
@@ -251,10 +309,11 @@ export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebo
                   active ? 'text-[#173362] dark:text-blue-300' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                <span className={`inline-flex items-center justify-center h-8 min-w-14 px-4 rounded-full transition-colors duration-200 ${
+                <span className={`relative inline-flex items-center justify-center h-8 min-w-14 px-4 rounded-full transition-colors duration-200 ${
                   active ? 'bg-[#173362] text-white dark:bg-blue-500' : 'bg-transparent'
                 }`}>
                   <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 2} />
+                  <TabBadge count={badges[item.id] || 0} />
                 </span>
                 <span className={`text-[10px] leading-none ${active ? 'font-semibold' : 'font-medium'}`}>
                   {item.label}
@@ -267,4 +326,3 @@ export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebo
     </div>
   );
 }
-

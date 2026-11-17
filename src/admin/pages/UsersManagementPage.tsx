@@ -3,7 +3,7 @@ import {
   Users, Search, Ban, CheckCircle2, ShieldCheck, ShieldAlert, Star,
   Flag, FileText, Trash2, ArrowLeft, X, Download, Send, AlertTriangle,
   History, StickyNote, UserCheck, UserX, Filter, ChevronDown, Mail,
-  Phone, Calendar, Briefcase, Eye, RefreshCw,
+  Phone, Calendar, Briefcase, Eye, RefreshCw, KeyRound, Loader2,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { PageHeader, EmptyState, Spinner, ErrorBanner, StatCard } from '../components/ui';
@@ -258,6 +258,9 @@ function UserDetail({ user, onBack }: { user: UserProfile; onBack: () => void })
   const [suspendReason, setSuspendReason] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showAnnounceModal, setShowAnnounceModal] = useState(false);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetError, setResetError] = useState('');
+  const [resetSuccess, setResetSuccess] = useState('');
 
   const fetchDetail = useCallback(async () => {
     setLoading(true);
@@ -356,6 +359,31 @@ function UserDetail({ user, onBack }: { user: UserProfile; onBack: () => void })
     onBack();
   };
 
+  const handleResetPassword = async () => {
+    setActionLoading(true);
+    setResetError('');
+    setResetSuccess('');
+    const { data, error: fnErr } = await supabase.functions.invoke('admin-reset-password', {
+      body: {
+        targetUserId: user.id,
+        accountKind: 'client',
+        loginUrl: `${window.location.origin}/`,
+      },
+    });
+    if (fnErr || (data && data.error)) {
+      setResetError(data?.error || fnErr?.message || 'Password reset failed');
+      setActionLoading(false);
+      return;
+    }
+    const lines = [data.email_message || 'Password reset complete.'];
+    if (data.temporary_password) {
+      lines.push(`Email failed — share this temporary password manually: ${data.temporary_password}`);
+    }
+    setResetSuccess(lines.join('\n'));
+    setActionLoading(false);
+    fetchDetail();
+  };
+
   const handleAddNote = async () => {
     if (!newNote.trim()) return;
     setActionLoading(true);
@@ -409,7 +437,7 @@ function UserDetail({ user, onBack }: { user: UserProfile; onBack: () => void })
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg font-bold text-slate-900">{user.full_name || 'Unnamed User'}</h1>
               {user.is_verified && <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-blue-50 text-blue-700 border border-blue-200"><ShieldCheck className="w-3 h-3" />Verified</span>}
-              {user.phone_verified_at && <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"><Phone className="w-3 h-3" />WhatsApp</span>}
+              {user.phone_verified_at && <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"><Phone className="w-3 h-3" />Phone</span>}
               {user.is_suspended && <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-red-50 text-red-700 border border-red-200"><Ban className="w-3 h-3" />Suspended</span>}
               {user.role === 'admin' && <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"><ShieldCheck className="w-3 h-3" />Admin</span>}
             </div>
@@ -446,6 +474,15 @@ function UserDetail({ user, onBack }: { user: UserProfile; onBack: () => void })
           <button onClick={() => setShowAnnounceModal(true)} className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-sm font-medium hover:bg-slate-100 transition-colors">
             <Send className="w-4 h-4" />Send Message
           </button>
+          {user.role !== 'admin' && (
+            <button
+              onClick={() => { setShowResetModal(true); setResetError(''); setResetSuccess(''); }}
+              disabled={actionLoading}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-sm font-medium hover:bg-amber-100 transition-colors disabled:opacity-50"
+            >
+              <KeyRound className="w-4 h-4" />Reset Password
+            </button>
+          )}
           <button onClick={() => setShowDeleteModal(true)} disabled={actionLoading} className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-red-50 text-red-700 border border-red-200 rounded-lg text-sm font-medium hover:bg-red-100 transition-colors disabled:opacity-50 ml-auto">
             <Trash2 className="w-4 h-4" />Delete Account
           </button>
@@ -637,6 +674,41 @@ function UserDetail({ user, onBack }: { user: UserProfile; onBack: () => void })
       {/* ANNOUNCE MODAL */}
       {showAnnounceModal && (
         <AnnounceModal user={user} onClose={() => setShowAnnounceModal(false)} />
+      )}
+
+      {showResetModal && (
+        <Modal title="Reset Password" onClose={() => setShowResetModal(false)}>
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 p-3 bg-amber-50 border border-amber-200 rounded-xl">
+              <KeyRound className="w-5 h-5 text-amber-700 flex-shrink-0 mt-0.5" />
+              <p className="text-sm text-amber-900">
+                This generates a temporary password and emails it to <strong>{user.email}</strong>. The client should change it after signing in.
+              </p>
+            </div>
+            {resetError && <ErrorBanner message={resetError} />}
+            {resetSuccess && (
+              <div className="flex items-start gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-800">
+                <CheckCircle2 className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <p className="whitespace-pre-wrap">{resetSuccess}</p>
+              </div>
+            )}
+            <div className="flex gap-3">
+              <button onClick={() => setShowResetModal(false)} className="px-4 py-2.5 border border-slate-200 rounded-xl text-slate-700 font-medium hover:bg-slate-50 text-sm">
+                {resetSuccess ? 'Done' : 'Cancel'}
+              </button>
+              {!resetSuccess && (
+                <button
+                  onClick={handleResetPassword}
+                  disabled={actionLoading}
+                  className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 bg-amber-600 text-white rounded-xl font-semibold hover:bg-amber-700 text-sm disabled:opacity-50"
+                >
+                  {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                  Reset & email password
+                </button>
+              )}
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

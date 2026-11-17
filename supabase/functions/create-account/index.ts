@@ -1,6 +1,8 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { normalizePhone } from "../_shared/phone.ts";
+import { loadEmailRuntime } from "../_shared/emailDispatch.ts";
+import { loadSmsRuntime } from "../_shared/smsDispatch.ts";
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -64,7 +66,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: portal } = await supabase
       .from("app_settings")
-      .select("registration_enabled")
+      .select("registration_enabled, require_email_verification, require_phone_verification, email_configured, sms_configured")
       .eq("id", 1)
       .maybeSingle();
 
@@ -118,17 +120,21 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    const [emailRt, smsRt] = await Promise.all([loadEmailRuntime(supabase), loadSmsRuntime(supabase)]);
+    const requireEmail = portal?.require_email_verification !== false && emailRt.configured;
+    const requireSms = portal?.require_phone_verification !== false && smsRt.configured;
+
     const { error: profileError } = await supabase.from("profiles").upsert(
       {
         id: userData.user.id,
         email: email.trim().toLowerCase(),
         full_name: fullName.trim(),
         role: "user",
-        is_verified: false,
+        is_verified: !requireEmail,
         phone: normalized.value.display,
         phone_e164: normalized.value.e164,
         phone_verified_at: null,
-        phone_verification_required: false,
+        phone_verification_required: requireSms,
       },
       { onConflict: "id" },
     );
@@ -155,6 +161,8 @@ Deno.serve(async (req: Request) => {
         userId: userData.user.id,
         email: userData.user.email,
         phone: normalized.value.e164,
+        emailVerificationRequired: requireEmail,
+        phoneVerificationRequired: requireSms,
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );

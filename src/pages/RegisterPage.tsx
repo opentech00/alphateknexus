@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { AuthLayout } from '../components/auth/AuthLayout';
 import { PhoneInput } from '../components/auth/PhoneInput';
 import { DEFAULT_COUNTRY_DIGITS, normalizePhone } from '../lib/phone';
+import { usePortalSettings } from '../hooks/usePortalSettings';
 
 interface RegisterPageProps {
   onNavigate: (page: string) => void;
@@ -31,6 +32,7 @@ function getPasswordStrength(password: string) {
 
 export function RegisterPage({ onNavigate, companyName = 'Alphatek Nexus' }: RegisterPageProps) {
   const { signUp } = useAuth();
+  const portal = usePortalSettings();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -120,6 +122,9 @@ export function RegisterPage({ onNavigate, companyName = 'Alphatek Nexus' }: Reg
           onLocalChange={(value) => { setLocalPhone(value); setPhoneError(''); }}
           disabled={loading}
           error={phoneError}
+          hint={portal.require_phone_verification
+            ? 'Required and unique. We send a one-time SMS code to confirm you own this number.'
+            : 'Required and unique. This number cannot be used on another account.'}
         />
 
         <div>

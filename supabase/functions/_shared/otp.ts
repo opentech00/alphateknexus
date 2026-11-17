@@ -4,6 +4,10 @@ export async function hashPhoneOtp(code: string, phoneE164: string, pepper: stri
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export function otpSmsBody(code: string): string {
+  return `AlphaTek Nexus code: ${code}. It expires in 10 minutes. Do not share it.`;
+}
+
 export function generateOtpCode(): string {
   const bytes = new Uint8Array(4);
   crypto.getRandomValues(bytes);

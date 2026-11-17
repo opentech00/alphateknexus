@@ -108,16 +108,14 @@ export async function issueReceiptIfNeeded(supabase: any, monimePayment: any, pa
   if (!receipt) return;
 
   try {
-    if (Deno.env.get("RESEND_API_KEY")) {
-      await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/send-payment-receipt`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
-        },
-        body: JSON.stringify({ receiptId: receipt.id }),
-      });
-    }
+    await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/send-payment-receipt`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+      },
+      body: JSON.stringify({ receiptId: receipt.id }),
+    });
   } catch (e) {
     console.error("Receipt email send failed:", e instanceof Error ? e.message : e);
   }

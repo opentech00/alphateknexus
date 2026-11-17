@@ -37,7 +37,9 @@ export function PortalSettingsPanel() {
           portal_enabled: data.portal_enabled !== false,
           registration_enabled: data.registration_enabled !== false,
           require_email_verification: data.require_email_verification !== false,
-          require_phone_verification: data.require_phone_verification === true,
+          require_phone_verification: data.require_phone_verification !== false,
+          email_configured: DEFAULT_PORTAL_SETTINGS.email_configured,
+          sms_configured: DEFAULT_PORTAL_SETTINGS.sms_configured,
           portal_company_name: data.portal_company_name || DEFAULT_PORTAL_SETTINGS.portal_company_name,
           portal_tagline: data.portal_tagline || '',
           portal_support_email: data.portal_support_email || '',
@@ -80,8 +82,6 @@ export function PortalSettingsPanel() {
       p_patch: {
         portal_enabled: draft.portal_enabled,
         registration_enabled: draft.registration_enabled,
-        require_email_verification: draft.require_email_verification,
-        require_phone_verification: draft.require_phone_verification,
         portal_announcement_enabled: draft.portal_announcement_enabled,
         portal_company_name: company,
         portal_tagline: sanitizeLocal(draft.portal_tagline, 160),
@@ -147,18 +147,9 @@ export function PortalSettingsPanel() {
             enabled={draft.registration_enabled}
             onToggle={() => setDraft((s) => ({ ...s, registration_enabled: !s.registration_enabled }))}
           />
-          <ToggleRow
-            title="Require email verification"
-            description="New clients must confirm their email before using bookings and wallet."
-            enabled={draft.require_email_verification}
-            onToggle={() => setDraft((s) => ({ ...s, require_email_verification: !s.require_email_verification }))}
-          />
-          <ToggleRow
-            title="Require WhatsApp phone verification"
-            description="Off for new sign-ups. Sign-up collects a unique phone and verifies email only. Turn this on only to block legacy accounts that still have an unverified WhatsApp OTP flag."
-            enabled={draft.require_phone_verification}
-            onToggle={() => setDraft((s) => ({ ...s, require_phone_verification: !s.require_phone_verification }))}
-          />
+          <p className="text-xs text-slate-500 px-0.5">
+            Email and SMS signup checks are in Messaging below.
+          </p>
         </div>
       </div>
 

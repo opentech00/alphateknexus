@@ -157,7 +157,6 @@ export function SmartSortQuoteForm({ service, onCancel, onSuccess }: Props) {
   const [contactPerson, setContactPerson] = useState('');
   const [position, setPosition] = useState('');
   const [phone, setPhone] = useState('');
-  const [whatsapp, setWhatsapp] = useState('');
   const [email, setEmail] = useState('');
 
   // ── Pickup location
@@ -197,7 +196,6 @@ export function SmartSortQuoteForm({ service, onCancel, onSuccess }: Props) {
     const next = collectErrors({
       contactPerson: validateName(contactPerson, 'Contact person'),
       phone: validatePhone(phone),
-      whatsapp: validatePhone(whatsapp, false),
       email: validateEmail(email, true),
       propertyType: validateRequired(propertyType, 'Property type'),
       address: validateAddress(address),
@@ -238,7 +236,6 @@ export function SmartSortQuoteForm({ service, onCancel, onSuccess }: Props) {
         quote_request: true,
         company,
         position,
-        whatsapp,
         property_type: propertyType,
         city,
         landmark,
@@ -298,7 +295,6 @@ export function SmartSortQuoteForm({ service, onCancel, onSuccess }: Props) {
               <ReviewRow label="Company" value={company} />
               <ReviewRow label="Position" value={position} />
               <ReviewRow label="Phone" value={phone} />
-              <ReviewRow label="WhatsApp" value={whatsapp} />
               <ReviewRow label="Email" value={email} />
             </div>
             <div>
@@ -409,12 +405,6 @@ export function SmartSortQuoteForm({ service, onCancel, onSuccess }: Props) {
                 <input
                   type="tel" value={phone} onChange={e => { setPhone(e.target.value); setFieldErrors(p => ({ ...p, phone: '' })); }}
                   placeholder="+232..." className={inputClass(!!fieldErrors.phone)} autoComplete="tel"
-                />
-              </Field>
-              <Field name="whatsapp" label="WhatsApp" error={fieldErrors.whatsapp}>
-                <input
-                  type="tel" value={whatsapp} onChange={e => { setWhatsapp(e.target.value); setFieldErrors(p => ({ ...p, whatsapp: '' })); }}
-                  placeholder="+232..." className={inputClass(!!fieldErrors.whatsapp)}
                 />
               </Field>
               <Field name="email" label="Email" required error={fieldErrors.email}>

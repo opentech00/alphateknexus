@@ -1,6 +1,7 @@
 ﻿import { createClient } from "jsr:@supabase/supabase-js@2";
 import { amountInWords, buildOfficialReceiptHtml, formatLe, purposeLabel } from "../_shared/companyDocs.ts";
 import { corsHeaders } from "../_shared/cors.ts";
+import { sendAppEmail } from "../_shared/emailDispatch.ts";
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -122,31 +123,16 @@ Date: ${receipt.paid_at}
 
 Please keep this receipt for your records.`;
 
-    const resendKey = Deno.env.get("RESEND_API_KEY");
-    if (!resendKey) {
-      return new Response(JSON.stringify({ error: "Resend API key not configured" }), {
-        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    const sent = await sendAppEmail({
+      to: recipientEmail,
+      subject: `Payment Receipt ${receipt.receipt_number} — Alphatek Global SL Limited`,
+      html: emailHtml,
+      text: emailText,
+    }, supabase);
 
-    const resendRes = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${resendKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: "Alphatek Global SL Limited <noreply@alphateknexus.com>",
-        to: [recipientEmail],
-        subject: `Payment Receipt ${receipt.receipt_number} — Alphatek Global SL Limited`,
-        html: emailHtml,
-        text: emailText,
-      }),
-    });
-
-    if (!resendRes.ok) {
-      console.error("Resend API error:", await resendRes.text());
-      return new Response(JSON.stringify({ error: "Failed to send receipt email" }), {
+    if (!sent.ok) {
+      console.error("Receipt email error:", sent.error);
+      return new Response(JSON.stringify({ error: sent.error || "Failed to send receipt email" }), {
         status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

@@ -9,7 +9,7 @@ import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { TwoFactorPage } from './pages/TwoFactorPage';
 import { EmailVerificationPage } from './pages/EmailVerificationPage';
-import { PhoneVerificationPage } from './pages/PhoneVerificationPage';
+import { PhoneOtpModal } from './components/auth/PhoneOtpModal';
 import { ServicesPage } from './pages/ServicesPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { BookingsPage } from './pages/BookingsPage';
@@ -364,10 +364,10 @@ function PortalContent() {
 
   if (needsPhoneVerification && user && portal.require_phone_verification) {
     return (
-      <PhoneVerificationPage
+      <PhoneOtpModal
         phone={profile?.phone_e164 || profile?.phone || (typeof user.user_metadata?.phone === 'string' ? user.user_metadata.phone : '')}
-        onBack={() => { signOut(); setAuthView('login'); }}
-        onVerified={() => { refreshVerification(); }}
+        onBack={() => { void signOut(); setAuthView('login'); }}
+        onVerified={() => { void refreshVerification(); }}
       />
     );
   }

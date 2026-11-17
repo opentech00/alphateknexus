@@ -1,12 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
-  Settings, Bell, Globe, Shield, Database, Gift, Wallet, Loader2, Check, ChevronDown, Banknote,
+  Settings, Bell, Globe, Shield, Database, Gift, Wallet, Loader2, Check, ChevronDown, Banknote, Mail,
 } from 'lucide-react';
 import { PageHeader } from '../components/ui';
 import { supabase } from '../../lib/supabase';
 import { NotificationPreferencesPanel } from '../../components/NotificationPreferencesPanel';
 import { PortalSettingsPanel } from '../components/PortalSettingsPanel';
 import { SecuritySettingsPanel } from '../components/SecuritySettingsPanel';
+import { MessagingSettingsPanel } from '../components/MessagingSettingsPanel';
 import { CURRENCY_META, DISPLAY_CURRENCIES, isDisplayCurrency, type DisplayCurrency } from '../../lib/currency';
 
 interface AppSettings {
@@ -29,6 +30,7 @@ export function SettingsPage({ onNavigate }: { onNavigate?: (page: string) => vo
   const [successMsg, setSuccessMsg] = useState('');
   const [showNotifPrefs, setShowNotifPrefs] = useState(false);
   const [showPortal, setShowPortal] = useState(true);
+  const [showMessaging, setShowMessaging] = useState(true);
   const [showSecurity, setShowSecurity] = useState(false);
   const [fxRates, setFxRates] = useState<FxRateRow[]>([]);
   const [rateDrafts, setRateDrafts] = useState<Record<string, string>>({});
@@ -345,6 +347,25 @@ export function SettingsPage({ onNavigate }: { onNavigate?: (page: string) => vo
         )}
         <button
           type="button"
+          onClick={() => setShowMessaging(!showMessaging)}
+          className="w-full bg-white rounded-xl border border-slate-200 p-5 flex items-center gap-4 hover:shadow-md transition-shadow cursor-pointer group text-left"
+        >
+          <div className="w-11 h-11 bg-slate-50 rounded-xl flex items-center justify-center flex-shrink-0 group-hover:scale-105 transition-transform">
+            <Mail className="w-5 h-5 text-blue-600" />
+          </div>
+          <div className="flex-1">
+            <h3 className="font-semibold text-slate-900">Messaging</h3>
+            <p className="text-sm text-slate-500 mt-0.5">Email and SMS OTP for signup, plus delivery for receipts and campaigns</p>
+          </div>
+          <ChevronDown className={`w-5 h-5 text-slate-300 group-hover:text-slate-500 transition-transform flex-shrink-0 ${showMessaging ? 'rotate-180' : ''}`} />
+        </button>
+        {showMessaging && (
+          <div className="mt-2">
+            <MessagingSettingsPanel />
+          </div>
+        )}
+        <button
+          type="button"
           onClick={() => setShowSecurity(!showSecurity)}
           className="w-full bg-white rounded-xl border border-slate-200 p-5 flex items-center gap-4 hover:shadow-md transition-shadow cursor-pointer group text-left"
         >
@@ -371,7 +392,7 @@ export function SettingsPage({ onNavigate }: { onNavigate?: (page: string) => vo
         <SettingCard
           icon={<Settings className="w-5 h-5 text-rose-600" />}
           title="System"
-          description="API keys and webhooks stay in Supabase and Vercel. They cannot be stored in this dashboard."
+          description="Mail and SMS keys are saved encrypted in Messaging. Other secrets stay in Supabase Edge Function secrets, never Vercel."
         />
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
+import { sendAppEmail } from "../_shared/emailDispatch.ts";
 
 interface EmailPayload {
   eventType: "booking_confirmation" | "status_update" | "review_prompt" | "referral_invite" | "payment_verified" | "payment_rejected";
@@ -282,8 +283,8 @@ Deno.serve(async (req: Request) => {
         });
     }
 
-    const resendKey = Deno.env.get("RESEND_API_KEY");
-    if (!resendKey) {
+    const sent = await sendAppEmail({ to: recipientEmail, subject, html, text }, supabase);
+    if (!sent.ok) {
       await supabase.from("email_events").insert({
         user_id: targetUserId,
         event_type: payload.eventType,
@@ -291,41 +292,10 @@ Deno.serve(async (req: Request) => {
         subject,
         status: "failed",
         reference_id: payload.bookingId || null,
-        error_message: "RESEND_API_KEY not configured",
+        error_message: sent.error || "Email delivery failed",
       });
-      return new Response(JSON.stringify({ error: "Resend API key not configured" }), {
-        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const resendRes = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: "AlphaTek Nexus <noreply@alphateknexus.com>",
-        to: [recipientEmail],
-        subject,
-        html,
-        text,
-      }),
-    });
-
-    if (!resendRes.ok) {
-      const errText = await resendRes.text();
-      await supabase.from("email_events").insert({
-        user_id: targetUserId,
-        event_type: payload.eventType,
-        recipient_email: recipientEmail,
-        subject,
-        status: "failed",
-        reference_id: payload.bookingId || null,
-        error_message: errText,
-      });
-      console.error("send-booking-email delivery failure:", errText);
-      return new Response(JSON.stringify({ error: "Failed to send email" }), {
+      console.error("send-booking-email delivery failure:", sent.error);
+      return new Response(JSON.stringify({ error: sent.error || "Failed to send email" }), {
         status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

@@ -45,6 +45,9 @@ export interface SyncQueueItem {
   createdAt: string;
   attempts: number;
   status: SyncQueueStatus;
+  lastAttemptAt?: string;
+  photoBlobId?: string;
+  photoStoragePath?: string;
 }
 
 export interface FieldAssignmentTask {

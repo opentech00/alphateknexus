@@ -73,7 +73,6 @@ export function CleaningQuoteForm({ service, onCancel, onSuccess }: Props) {
   const [contactPerson, setContactPerson] = useState('');
   const [position, setPosition] = useState('');
   const [phone, setPhone] = useState('');
-  const [whatsapp, setWhatsapp] = useState('');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
@@ -109,7 +108,6 @@ export function CleaningQuoteForm({ service, onCancel, onSuccess }: Props) {
       companyName: validateRequired(companyName, 'Company / customer name'),
       contactPerson: validateName(contactPerson, 'Contact person'),
       phone: validatePhone(phone),
-      whatsapp: validatePhone(whatsapp, false),
       email: validateEmail(email, true),
       address: validateAddress(address),
       businessType: validateRequired(businessType, 'Property type'),
@@ -135,7 +133,7 @@ export function CleaningQuoteForm({ service, onCancel, onSuccess }: Props) {
 
     const details = {
       quote_request: true,
-      company_name: companyName, position, whatsapp: whatsapp || null,
+      company_name: companyName, position,
       address, city, country,
       business_type: businessType, property_size: propertySize,
       service_types: serviceTypes, frequency, start_date: startDate || null,
@@ -212,14 +210,9 @@ export function CleaningQuoteForm({ service, onCancel, onSuccess }: Props) {
                   <input className={inputClass(false, 'blue')} value={position} onChange={e => setPosition(e.target.value)} />
                 </Field>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Field name="phone" label="Phone" required error={fieldErrors.phone}>
-                  <input className={inputClass(!!fieldErrors.phone, 'blue')} type="tel" value={phone} onChange={e => { setPhone(e.target.value); setFieldErrors(p => ({ ...p, phone: '' })); }} placeholder="+232..." autoComplete="tel" />
-                </Field>
-                <Field name="whatsapp" label="WhatsApp (if any)" error={fieldErrors.whatsapp}>
-                  <input className={inputClass(!!fieldErrors.whatsapp, 'blue')} type="tel" value={whatsapp} onChange={e => { setWhatsapp(e.target.value); setFieldErrors(p => ({ ...p, whatsapp: '' })); }} placeholder="+232..." />
-                </Field>
-              </div>
+              <Field name="phone" label="Phone" required error={fieldErrors.phone}>
+                <input className={inputClass(!!fieldErrors.phone, 'blue')} type="tel" value={phone} onChange={e => { setPhone(e.target.value); setFieldErrors(p => ({ ...p, phone: '' })); }} placeholder="+232..." autoComplete="tel" />
+              </Field>
               <Field name="email" label="Email Address" required error={fieldErrors.email}>
                 <input className={inputClass(!!fieldErrors.email, 'blue')} type="email" value={email} onChange={e => { setEmail(e.target.value); setFieldErrors(p => ({ ...p, email: '' })); }} placeholder="email@example.com" autoComplete="email" />
               </Field>

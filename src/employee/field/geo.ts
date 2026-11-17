@@ -28,8 +28,10 @@ export function getCurrentPosition(): Promise<Coords | null> {
 export function watchPosition(
   onPosition: (coords: Coords) => void,
   onError?: () => void,
+  options?: { enableHighAccuracy?: boolean },
 ): (() => void) | null {
   if (!navigator.geolocation) return null;
+  const high = options?.enableHighAccuracy !== false;
   const watchId = navigator.geolocation.watchPosition(
     pos => onPosition({
       lat: pos.coords.latitude,
@@ -38,7 +40,7 @@ export function watchPosition(
       speed: pos.coords.speed != null && !isNaN(pos.coords.speed) ? pos.coords.speed : undefined,
     }),
     () => onError?.(),
-    { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
+    { enableHighAccuracy: high, timeout: 15000, maximumAge: high ? 10000 : 30000 },
   );
   return () => navigator.geolocation.clearWatch(watchId);
 }

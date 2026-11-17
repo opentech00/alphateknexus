@@ -1,5 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
+import { sendAppEmail } from "../_shared/emailDispatch.ts";
 
 function buildVerificationEmailHtml(code: string, userName: string): string {
   return `<!DOCTYPE html>
@@ -66,6 +67,17 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const { data: settings } = await supabase
+      .from("app_settings")
+      .select("require_email_verification")
+      .eq("id", 1)
+      .maybeSingle();
+    if (settings?.require_email_verification === false) {
+      return new Response(JSON.stringify({ error: "Email verification is turned off in Admin Settings." }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     // Generate and store the 6-digit code via RPC
     const { error: genError } = await supabase.rpc("generate_email_verification_code", {
       target_email: userEmail,
@@ -98,33 +110,17 @@ Deno.serve(async (req: Request) => {
 
     const userName = (authData.user.user_metadata as any)?.full_name || userEmail.split("@")[0];
 
-    const resendKey = Deno.env.get("RESEND_API_KEY");
-    if (!resendKey) {
-      console.error("send-verification-code: RESEND_API_KEY is not configured in Supabase Edge Function secrets");
-      return new Response(JSON.stringify({ error: "Resend email service is not configured. Set RESEND_API_KEY in Supabase Edge Function secrets." }), {
-        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    const sent = await sendAppEmail({
+      to: userEmail,
+      subject: "Your verification code - AlphaTek Nexus",
+      html: buildVerificationEmailHtml(codeData.code, userName),
+      text: `AlphaTek Nexus - Email Verification\n\nHi ${userName},\n\nYour verification code is: ${codeData.code}\n\nThis code expires in 10 minutes. If you didn't create an account, you can safely ignore this email.`,
+      purpose: "signup_email_otp",
+    }, supabase);
 
-    const resendRes = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: "AlphaTek Nexus <noreply@alphateknexus.com>",
-        to: [userEmail],
-        subject: "Your verification code - AlphaTek Nexus",
-        html: buildVerificationEmailHtml(codeData.code, userName),
-        text: `AlphaTek Nexus - Email Verification\n\nHi ${userName},\n\nYour verification code is: ${codeData.code}\n\nThis code expires in 10 minutes. If you didn't create an account, you can safely ignore this email.`,
-      }),
-    });
-
-    if (!resendRes.ok) {
-      const errText = await resendRes.text();
-      console.error("send-verification-code delivery failure:", errText);
-      return new Response(JSON.stringify({ error: `Resend rejected the email request (${resendRes.status}). Check the Resend API key and verified sender domain.` }), {
+    if (!sent.ok) {
+      console.error("send-verification-code delivery failure:", sent.error);
+      return new Response(JSON.stringify({ error: sent.error || "Could not send the verification email." }), {
         status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

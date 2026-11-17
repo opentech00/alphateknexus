@@ -1,5 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
+import { sendAppEmail } from "../_shared/emailDispatch.ts";
 
 // Only internal callers (service role key, e.g. scheduled jobs, other edge
 // functions or database webhooks) may enqueue or dispatch notifications.
@@ -442,47 +443,14 @@ function getSubjectForEvent(eventType: string, title: string): string {
 }
 
 async function sendEmail(
-  _supabase: ReturnType<typeof createClient>,
+  supabase: ReturnType<typeof createClient>,
   recipientEmail: string,
   subject: string,
   html: string,
   text: string,
   marketing = false,
 ): Promise<{ ok: boolean; error?: string }> {
-  const resendKey = Deno.env.get("RESEND_API_KEY");
-  if (!resendKey) {
-    return { ok: false, error: "RESEND_API_KEY not configured" };
-  }
-
-  try {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: "AlphaTek Nexus <noreply@alphateknexus.com>",
-        to: [recipientEmail],
-        subject,
-        html,
-        text,
-        ...(marketing ? {
-          headers: {
-            "List-Unsubscribe": `<${(Deno.env.get("APP_URL") || "https://alphateknexus.vercel.app").replace(/\/$/, "")}/?page=account>`,
-          },
-        } : {}),
-      }),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      return { ok: false, error: errText };
-    }
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: (err as Error).message };
-  }
+  return sendAppEmail({ to: recipientEmail, subject, html, text, marketing }, supabase);
 }
 
 // ── Main handler ─────────────────────────────────────────────────

@@ -575,7 +575,7 @@ function EditProfileForm({ onDone }: { onDone: () => void }) {
 
     if (phoneOtpSent && pendingPhone === nextPhone.value.e164) {
       if (!/^\d{6}$/.test(phoneOtp)) {
-        setError('Enter the 6-digit WhatsApp code.');
+        setError('Enter the 6-digit verification code.');
         setSaving(false);
         return;
       }
@@ -664,11 +664,11 @@ function EditProfileForm({ onDone }: { onDone: () => void }) {
             onCountryChange={(digits) => { setCountryDigits(digits); setPhoneOtpSent(false); setPhoneOtp(''); }}
             onLocalChange={(value) => { setLocalPhone(value); setPhoneOtpSent(false); setPhoneOtp(''); }}
             disabled={saving}
-            hint="Changing this number sends a one-time WhatsApp code to confirm it."
+            hint="Changing this number sends a one-time SMS code to confirm it."
           />
           {phoneOtpSent && (
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">WhatsApp code</label>
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">Verification code</label>
               <input
                 type="text"
                 inputMode="numeric"

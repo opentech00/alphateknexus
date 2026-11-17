@@ -1,32 +1,32 @@
 import { useState, useRef, useEffect } from 'react';
 import {
-  ArrowLeft, MapPin, Calendar, Clock, Briefcase, CheckCircle2,
-  Circle, Camera, Navigation, Play, Square, FileText, AlertTriangle,
-  Plus, Loader2, X, Timer, PenLine, Pause, Send, StickyNote,
-  Battery, Zap,
+  ArrowLeft, MapPin, Calendar, Briefcase, CheckCircle2,
+  Circle, Camera, Navigation, Play, FileText,
+  Plus, Loader2, Timer, PenLine, Pause, Send, StickyNote,
+  Battery,
 } from 'lucide-react';
 import { useFieldStaff } from '../FieldStaffContext';
 import { STATUS_META } from '../types';
-import { supabase } from '../../lib/supabase';
 import { useElapsedTimer } from '../useElapsedTimer';
 import { SignaturePad } from '../components/SignaturePad';
 import { FieldCollectPanel } from '../components/FieldCollectPanel';
-import { watchPosition, isInsideGeofence, getBatteryLevel, getCurrentPosition, type Coords } from '../geo';
+import { watchPosition, getBatteryLevel, getCurrentPosition, haversineMeters, type Coords } from '../geo';
 import { JobSiteMap } from '../../../components/map/JobSiteMap';
 import { getDrivingRoute } from '../../../lib/addressSearch';
 import { formatDuration, formatMeters, openExternalDirections } from '../../../lib/mapbox';
 
 const AUTO_CHECKOUT_HOURS = 10;
 
-export function JobDetailScreen({ assignmentId, onBack }: {
+export function JobDetailScreen({ assignmentId, onBack, embedded = false }: {
   assignmentId: string;
   onBack: () => void;
+  embedded?: boolean;
 }) {
   const {
     assignments, tasks, checkIns, evidence, messages, notes,
     updateAssignmentStatus, saveSignature, toggleTask, addTask,
-    checkIn, checkOut, uploadEvidence, sendMessage, addNote,
-    pauseJob, resumeJob, sendLocationPing, logJobEvent,
+    checkIn, checkOut, uploadEvidenceFile, sendMessage, addNote,
+    pauseJob, resumeJob, sendLocationPing, logJobEvent, loadJobDetail,
   } = useFieldStaff();
 
   const assignment = assignments.find(a => a.id === assignmentId);
@@ -46,7 +46,7 @@ export function JobDetailScreen({ assignmentId, onBack }: {
   const [noteText, setNoteText] = useState('');
   const [showPauseModal, setShowPauseModal] = useState(false);
   const [pauseReason, setPauseReason] = useState('');
-  const [activeTab, setActiveTab] = useState<'checklist' | 'chat' | 'notes'>('checklist');
+  const [workspaceTab, setWorkspaceTab] = useState<'do' | 'proof' | 'talk'>('do');
   const [currentLocation, setCurrentLocation] = useState<Coords | null>(null);
   const [insideGeofence, setInsideGeofence] = useState<boolean | null>(null);
   const [routeCoords, setRouteCoords] = useState<[number, number][] | null>(null);
@@ -54,6 +54,8 @@ export function JobDetailScreen({ assignmentId, onBack }: {
   const [routing, setRouting] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const stopWatchRef = useRef<(() => void) | null>(null);
+  const lastPingRef = useRef<{ lat: number; lng: number; at: number } | null>(null);
+  const highAccuracyRef = useRef(true);
 
   const { elapsed, hours } = useElapsedTimer(checkInRecord?.checkin_time || null);
 
@@ -73,31 +75,61 @@ export function JobDetailScreen({ assignmentId, onBack }: {
     return () => clearTimeout(timer);
   }, [checkInRecord, assignmentId, checkOut]);
 
-  // Live GPS tracking + geofence detection during in_progress
+  useEffect(() => {
+    void loadJobDetail(assignmentId);
+  }, [assignmentId, loadJobDetail]);
+
+  // Live GPS tracking + geofence detection during in_progress only
   useEffect(() => {
     if (assignment?.status !== 'in_progress') {
       if (stopWatchRef.current) { stopWatchRef.current(); stopWatchRef.current = null; }
+      lastPingRef.current = null;
       return;
     }
-    const stop = watchPosition(
-      (coords) => {
-        setCurrentLocation(coords);
-        sendLocationPing(assignmentId, coords.lat, coords.lng, getBatteryLevel(),
-          coords.heading != null && !isNaN(coords.heading) ? coords.heading : undefined,
-          coords.speed != null && !isNaN(coords.speed) ? coords.speed * 3.6 : undefined);
-        if (assignment.latitude && assignment.longitude) {
-          const inside = isInsideGeofence(
-            coords,
-            { lat: assignment.latitude, lng: assignment.longitude },
-            assignment.geofence_radius || 100,
-          );
-          setInsideGeofence(inside);
-        }
-      },
-      () => {},
-    );
-    stopWatchRef.current = stop;
-    return () => { if (stop) stop(); };
+
+    const startWatch = (highAccuracy: boolean) => {
+      if (stopWatchRef.current) { stopWatchRef.current(); stopWatchRef.current = null; }
+      highAccuracyRef.current = highAccuracy;
+      const stop = watchPosition(
+        (coords) => {
+          setCurrentLocation(coords);
+          const radius = assignment.geofence_radius || 100;
+          let nearFence = false;
+          if (assignment.latitude && assignment.longitude) {
+            const dist = haversineMeters(coords, { lat: assignment.latitude, lng: assignment.longitude });
+            const inside = dist <= radius;
+            setInsideGeofence(inside);
+            nearFence = dist <= radius + 150;
+          }
+          if (nearFence !== highAccuracyRef.current) {
+            startWatch(nearFence);
+            return;
+          }
+          const last = lastPingRef.current;
+          const moved = !last || haversineMeters({ lat: last.lat, lng: last.lng }, coords) >= 50;
+          const stale = !last || Date.now() - last.at >= 60_000;
+          if (moved || stale) {
+            lastPingRef.current = { lat: coords.lat, lng: coords.lng, at: Date.now() };
+            sendLocationPing(
+              assignmentId,
+              coords.lat,
+              coords.lng,
+              getBatteryLevel(),
+              coords.heading != null && !isNaN(coords.heading) ? coords.heading : undefined,
+              coords.speed != null && !isNaN(coords.speed) ? coords.speed * 3.6 : undefined,
+            );
+          }
+        },
+        () => {},
+        { enableHighAccuracy: highAccuracy },
+      );
+      stopWatchRef.current = stop;
+    };
+
+    startWatch(true);
+    return () => {
+      if (stopWatchRef.current) { stopWatchRef.current(); stopWatchRef.current = null; }
+    };
   }, [assignment?.status, assignment?.latitude, assignment?.longitude, assignment?.geofence_radius, assignmentId, sendLocationPing]);
 
   // Auto-scroll messages
@@ -107,8 +139,8 @@ export function JobDetailScreen({ assignmentId, onBack }: {
 
   if (!assignment) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <p className="text-sm text-slate-400">Job not found</p>
+      <div className={`${embedded ? 'h-full' : 'min-h-screen'} flex items-center justify-center bg-slate-50`}>
+        <p className="text-sm text-slate-400">Loading job…</p>
       </div>
     );
   }
@@ -134,17 +166,6 @@ export function JobDetailScreen({ assignmentId, onBack }: {
       );
     } else {
       checkIn(assignmentId, 0, 0);
-    }
-  };
-
-  const handleCheckOut = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        pos => checkOut(assignmentId, pos.coords.latitude, pos.coords.longitude),
-        () => checkOut(assignmentId, 0, 0),
-      );
-    } else {
-      checkOut(assignmentId, 0, 0);
     }
   };
 
@@ -221,16 +242,9 @@ export function JobDetailScreen({ assignmentId, onBack }: {
     if (!file) return;
     setUploading(true);
     try {
-      const ext = file.name.split('.').pop();
-      const path = `field-evidence/${assignmentId}/${evidenceType}/${Date.now()}.${ext}`;
-      const { data: uploadData, error: uploadErr } = await supabase.storage
-        .from('employee-photos')
-        .upload(path, file, { upsert: true });
-      if (uploadErr) throw uploadErr;
-      const { data: urlData } = supabase.storage.from('employee-photos').getPublicUrl(uploadData.path);
-      await uploadEvidence(assignmentId, urlData.publicUrl, evidenceType);
+      await uploadEvidenceFile(assignmentId, file, evidenceType);
     } catch (err: any) {
-      alert(`Upload failed: ${err.message}`);
+      alert(err.message === 'Not saved' ? 'Not saved' : `Upload failed: ${err.message}`);
     } finally {
       setUploading(false);
       if (photoInputRef.current) photoInputRef.current.value = '';
@@ -240,9 +254,9 @@ export function JobDetailScreen({ assignmentId, onBack }: {
   const canComplete = assignment.status === 'in_progress' && allTasksDone && afterPhotos.length > 0;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 px-4 py-3 flex items-center gap-3 sticky top-0 z-20">
+    <div className={`${embedded ? 'h-full min-h-0' : 'min-h-screen'} bg-slate-50 flex flex-col`}>
+      {!embedded && (
+      <header className="shell-safe-header bg-white border-b border-slate-200 px-4 py-2 flex items-center gap-3 sticky top-0 z-20">
         <button onClick={onBack} className="p-1.5 rounded-lg hover:bg-slate-100 transition-colors">
           <ArrowLeft className="w-5 h-5 text-slate-600" />
         </button>
@@ -253,7 +267,6 @@ export function JobDetailScreen({ assignmentId, onBack }: {
             {sm.label}
           </span>
         </div>
-        {/* Live timer */}
         {(assignment.status === 'in_progress' || assignment.status === 'paused') && checkInRecord?.checkin_time && !checkInRecord?.checkout_time && (
           <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg ${assignment.status === 'paused' ? 'bg-orange-50' : 'bg-amber-50'}`}>
             {assignment.status === 'paused' ? <Pause className="w-3.5 h-3.5 text-orange-600" /> : <Timer className="w-3.5 h-3.5 text-amber-600" />}
@@ -261,8 +274,20 @@ export function JobDetailScreen({ assignmentId, onBack }: {
           </div>
         )}
       </header>
+      )}
 
-      <div className="flex-1 overflow-y-auto max-w-md mx-auto w-full px-4 py-4 space-y-4">
+      <div className="flex-1 overflow-y-auto max-w-md mx-auto w-full px-4 py-4 space-y-4 min-h-0">
+        {embedded && (
+          <div className="flex items-center justify-between">
+            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium ${sm.bg} ${sm.color}`}>
+              <span className={`w-1 h-1 rounded-full ${sm.dot}`} />
+              {sm.label}
+            </span>
+            {(assignment.status === 'in_progress' || assignment.status === 'paused') && checkInRecord?.checkin_time && !checkInRecord?.checkout_time && (
+              <span className={`text-xs font-mono font-semibold ${assignment.status === 'paused' ? 'text-orange-700' : 'text-amber-700'}`}>{elapsed}</span>
+            )}
+          </div>
+        )}
         {/* Job info card */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
           <div className="flex items-start gap-3">
@@ -352,98 +377,27 @@ export function JobDetailScreen({ assignmentId, onBack }: {
           </div>
         )}
 
-        {/* Accept/Decline actions */}
-        {(assignment.status === 'assigned' || assignment.status === 'pending') && (
-          <div className="flex gap-2">
-            <button
-              onClick={handleAccept}
-              className="flex-1 flex items-center justify-center gap-2 bg-emerald-600 text-white text-sm font-semibold rounded-xl py-3 hover:bg-emerald-700 transition-colors"
-            >
-              <CheckCircle2 className="w-4 h-4" /> Accept Job
-            </button>
-            <button
-              onClick={handleDecline}
-              className="flex-1 flex items-center justify-center gap-2 bg-white border border-red-200 text-red-600 text-sm font-semibold rounded-xl py-3 hover:bg-red-50 transition-colors"
-            >
-              <X className="w-4 h-4" /> Decline
-            </button>
-          </div>
-        )}
-
-        {/* Start */}
-        {assignment.status === 'accepted' && (
-          <div className="space-y-2">
-            <button
-              onClick={handleStart}
-              className="w-full flex items-center justify-center gap-2 bg-amber-500 text-white text-sm font-semibold rounded-xl py-3 hover:bg-amber-600 transition-colors"
-            >
-              <Play className="w-4 h-4" /> Start Job & Check In
-            </button>
-            {(assignment.address || (assignment.latitude && assignment.longitude)) && (
-              <button
-                onClick={handleNavigate}
-                disabled={routing}
-                className="w-full flex items-center justify-center gap-2 bg-blue-50 border border-blue-200 text-blue-600 text-sm font-semibold rounded-xl py-3 hover:bg-blue-100 transition-colors disabled:opacity-50"
-              >
-                {routing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Navigation className="w-4 h-4" />}
-                {routing ? 'Routing…' : 'Navigate to site'}
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* In progress actions */}
-        {assignment.status === 'in_progress' && (
-          <>
-            {/* Check-in info */}
-            {checkInRecord && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3">
-                <div className="w-9 h-9 bg-emerald-100 rounded-full flex items-center justify-center">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                </div>
-                <div className="flex-1">
-                  <p className="text-sm font-semibold text-emerald-800">
-                    {checkInRecord.checkin_time ? `Checked in at ${new Date(checkInRecord.checkin_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}` : 'Checked in'}
-                  </p>
-                  <p className="text-xs text-emerald-600">
-                    {checkInRecord.latitude
-                      ? `${checkInRecord.latitude.toFixed(4)}, ${checkInRecord.longitude?.toFixed(4)}`
-                      : 'Location not captured'}
-                    {hours >= AUTO_CHECKOUT_HOURS - 1 && ' · Auto check-out soon'}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Navigate + Pause */}
-            <div className="flex gap-2">
-              {(assignment.address || (assignment.latitude && assignment.longitude)) && (
-                <button
-                  onClick={handleNavigate}
-                  disabled={routing}
-                  className="flex-1 flex items-center justify-center gap-2 bg-blue-50 border border-blue-200 text-blue-600 text-sm font-semibold rounded-xl py-3 hover:bg-blue-100 transition-colors disabled:opacity-50"
-                >
-                  {routing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Navigation className="w-4 h-4" />}
-                  {routing ? 'Routing…' : 'Navigate'}
-                </button>
-              )}
-              <button
-                onClick={() => setShowPauseModal(true)}
-                className="flex-1 flex items-center justify-center gap-2 bg-orange-50 border border-orange-200 text-orange-600 text-sm font-semibold rounded-xl py-3 hover:bg-orange-100 transition-colors"
-              >
-                <Pause className="w-4 h-4" /> Pause
-              </button>
+        {assignment.status === 'in_progress' && checkInRecord && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3">
+            <div className="w-9 h-9 bg-emerald-100 rounded-full flex items-center justify-center">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
             </div>
-          </>
+            <div className="flex-1">
+              <p className="text-sm font-semibold text-emerald-800">
+                {checkInRecord.checkin_time ? `Checked in at ${new Date(checkInRecord.checkin_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}` : 'Checked in'}
+              </p>
+              <p className="text-xs text-emerald-600">
+                {checkInRecord.latitude
+                  ? `${checkInRecord.latitude.toFixed(4)}, ${checkInRecord.longitude?.toFixed(4)}`
+                  : 'Location not captured'}
+                {hours >= AUTO_CHECKOUT_HOURS - 1 && ' · Auto check-out soon'}
+              </p>
+            </div>
+          </div>
         )}
 
-        {assignment.booking_id && ['accepted', 'in_progress', 'paused', 'pending_review'].includes(assignment.status) && (
-          <FieldCollectPanel bookingId={assignment.booking_id} />
-        )}
-
-        {/* Paused state */}
         {assignment.status === 'paused' && (
-          <div className="bg-orange-50 border border-orange-200 rounded-2xl p-4 space-y-3">
+          <div className="bg-orange-50 border border-orange-200 rounded-2xl p-4">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 bg-orange-100 rounded-full flex items-center justify-center">
                 <Pause className="w-5 h-5 text-orange-600" />
@@ -453,45 +407,34 @@ export function JobDetailScreen({ assignmentId, onBack }: {
                 {assignment.paused_reason && <p className="text-xs text-orange-600">{assignment.paused_reason}</p>}
               </div>
             </div>
-            <button
-              onClick={() => resumeJob(assignmentId)}
-              className="w-full flex items-center justify-center gap-2 bg-emerald-600 text-white text-sm font-semibold rounded-xl py-3 hover:bg-emerald-700 transition-colors"
-            >
-              <Play className="w-4 h-4" /> Resume Work
-            </button>
           </div>
         )}
 
-        {/* Tabbed section: Checklist / Chat / Notes */}
-        {(assignment.status === 'in_progress' || assignment.status === 'paused' || assignment.status === 'pending_review' || assignment.status === 'approved') && (
-          <>
-            {/* Tab selector */}
-            <div className="flex gap-1 bg-slate-100 rounded-xl p-1">
-              {([
-                { key: 'checklist', label: 'Checklist', icon: CheckCircle2 },
-                { key: 'chat', label: 'Chat', icon: Send },
-                { key: 'notes', label: 'Notes', icon: StickyNote },
-              ] as const).map(tab => {
-                const Icon = tab.icon;
-                const count = tab.key === 'checklist' ? jobTasks.length : tab.key === 'chat' ? jobMessages.length : jobNotes.length;
-                return (
-                  <button
-                    key={tab.key}
-                    onClick={() => setActiveTab(tab.key)}
-                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                      activeTab === tab.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    {tab.label}
-                    {count > 0 && <span className="text-[10px] text-slate-400">({count})</span>}
-                  </button>
-                );
-              })}
-            </div>
+        <div className="flex gap-1 bg-slate-100 rounded-xl p-1">
+          {([
+            { key: 'do' as const, label: 'Do', icon: CheckCircle2, count: jobTasks.length },
+            { key: 'proof' as const, label: 'Proof', icon: Camera, count: beforePhotos.length + afterPhotos.length },
+            { key: 'talk' as const, label: 'Talk', icon: Send, count: jobMessages.length + jobNotes.length },
+          ]).map(tab => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.key}
+                onClick={() => setWorkspaceTab(tab.key)}
+                className={`flex-1 min-h-[44px] flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                  workspaceTab === tab.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {tab.label}
+                {tab.count > 0 && <span className="text-[10px] text-slate-400">({tab.count})</span>}
+              </button>
+            );
+          })}
+        </div>
 
-            {/* Checklist tab */}
-            {activeTab === 'checklist' && (
+            {workspaceTab === 'do' && (
+              <>
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-sm font-bold text-slate-900">Checklist</h3>
@@ -542,11 +485,15 @@ export function JobDetailScreen({ assignmentId, onBack }: {
                 )}
                 {jobTasks.length === 0 && <p className="text-sm text-slate-400 text-center py-3">No checklist items yet</p>}
               </div>
+              {assignment.booking_id && ['accepted', 'in_progress', 'paused', 'pending_review'].includes(assignment.status) && (
+                <FieldCollectPanel bookingId={assignment.booking_id} />
+              )}
+              </>
             )}
 
-            {/* Chat tab */}
-            {activeTab === 'chat' && (
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col" style={{ minHeight: '300px' }}>
+            {workspaceTab === 'talk' && (
+              <>
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col" style={{ minHeight: '240px' }}>
                 <div className="flex-1 overflow-y-auto p-4 space-y-3">
                   {jobMessages.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-full text-center py-8">
@@ -587,10 +534,6 @@ export function JobDetailScreen({ assignmentId, onBack }: {
                   </div>
                 )}
               </div>
-            )}
-
-            {/* Notes tab */}
-            {activeTab === 'notes' && (
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
                 {jobNotes.length === 0 ? (
                   <div className="flex flex-col items-center justify-center text-center py-6">
@@ -625,12 +568,11 @@ export function JobDetailScreen({ assignmentId, onBack }: {
                   </div>
                 )}
               </div>
+              </>
             )}
-          </>
-        )}
 
-        {/* Evidence photos */}
-        {(assignment.status === 'in_progress' || assignment.status === 'paused' || assignment.status === 'pending_review' || assignment.status === 'approved') && (
+        {workspaceTab === 'proof' && (
+          <>
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
             <h3 className="text-sm font-bold text-slate-900 mb-3">Evidence Photos</h3>
             <div className="mb-4">
@@ -655,7 +597,7 @@ export function JobDetailScreen({ assignmentId, onBack }: {
                   <button
                     onClick={() => { setEvidenceType('before'); photoInputRef.current?.click(); }}
                     disabled={uploading}
-                    className="flex-1 flex items-center justify-center gap-2 bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg py-2.5 hover:bg-slate-100 transition-colors disabled:opacity-50"
+                    className="flex-1 min-h-[44px] flex items-center justify-center gap-2 bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg disabled:opacity-50"
                   >
                     {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
                     Before
@@ -663,7 +605,7 @@ export function JobDetailScreen({ assignmentId, onBack }: {
                   <button
                     onClick={() => { setEvidenceType('after'); photoInputRef.current?.click(); }}
                     disabled={uploading}
-                    className="flex-1 flex items-center justify-center gap-2 bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg py-2.5 hover:bg-slate-100 transition-colors disabled:opacity-50"
+                    className="flex-1 min-h-[44px] flex items-center justify-center gap-2 bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg disabled:opacity-50"
                   >
                     {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
                     After
@@ -673,56 +615,25 @@ export function JobDetailScreen({ assignmentId, onBack }: {
               </>
             )}
           </div>
-        )}
-
-        {/* Signature section */}
-        {assignment.status === 'in_progress' && (
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
             <h3 className="text-sm font-bold text-slate-900 mb-3">Customer Signature</h3>
             {hasSignature ? (
               <div className="space-y-3">
                 <img src={assignment.customer_signature!} alt="Customer signature" className="w-full max-h-32 object-contain bg-slate-50 rounded-xl border border-slate-200" />
-                <p className="text-xs text-slate-400">
-                  Captured {assignment.signature_captured_at ? new Date(assignment.signature_captured_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : ''}
-                </p>
-                <button onClick={() => setShowSignature(true)} className="text-xs font-semibold text-emerald-600 hover:text-emerald-700">
+                <button onClick={() => setShowSignature(true)} className="text-xs font-semibold text-emerald-600">
                   Re-capture signature
                 </button>
               </div>
             ) : (
               <button
                 onClick={() => setShowSignature(true)}
-                className="w-full flex flex-col items-center gap-2 border-2 border-dashed border-slate-300 rounded-xl py-8 text-slate-400 hover:bg-slate-50 transition-colors"
+                className="w-full min-h-[44px] flex flex-col items-center gap-2 border-2 border-dashed border-slate-300 rounded-xl py-8 text-slate-400"
               >
                 <PenLine className="w-6 h-6" />
                 <span className="text-sm font-medium">Capture Customer Signature</span>
               </button>
             )}
           </div>
-        )}
-
-        {/* Complete & Check-out */}
-        {assignment.status === 'in_progress' && (
-          <>
-            {!allTasksDone && <p className="text-xs text-amber-600 text-center">Complete all checklist items to finish</p>}
-            {afterPhotos.length === 0 && <p className="text-xs text-amber-600 text-center">Upload at least one "after" photo</p>}
-            {!hasSignature && <p className="text-xs text-amber-600 text-center">Capture customer signature before submitting</p>}
-            <div className="flex gap-2">
-              <button
-                onClick={handleCheckOut}
-                className="flex-1 flex items-center justify-center gap-2 bg-white border border-slate-200 text-slate-700 text-sm font-semibold rounded-xl py-3 hover:bg-slate-50 transition-colors"
-              >
-                <Square className="w-4 h-4" /> Check Out
-              </button>
-              <button
-                onClick={handleComplete}
-                disabled={!canComplete || completing}
-                className="flex-1 flex items-center justify-center gap-2 bg-emerald-600 text-white text-sm font-semibold rounded-xl py-3 hover:bg-emerald-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {completing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                Submit for Review
-              </button>
-            </div>
           </>
         )}
 
@@ -752,6 +663,78 @@ export function JobDetailScreen({ assignmentId, onBack }: {
           </div>
         )}
       </div>
+
+      {['assigned', 'accepted', 'in_progress', 'paused'].includes(assignment.status) && (
+        <div className="shrink-0 bg-white border-t border-slate-200 px-4 py-3 max-w-md mx-auto w-full space-y-2">
+          {assignment.status === 'assigned' && (
+            <div className="flex gap-2">
+              <button
+                onClick={handleDecline}
+                className="min-h-[48px] px-4 flex items-center justify-center bg-white border border-slate-200 text-slate-700 text-sm font-semibold rounded-xl"
+              >
+                Decline
+              </button>
+              <button
+                onClick={handleAccept}
+                className="flex-1 min-h-[48px] flex items-center justify-center gap-2 bg-emerald-600 text-white text-sm font-semibold rounded-xl"
+              >
+                <CheckCircle2 className="w-4 h-4" /> Accept Job
+              </button>
+            </div>
+          )}
+          {assignment.status === 'accepted' && (
+            <div className="flex gap-2">
+              {assignment.address && (
+                <button
+                  onClick={handleNavigate}
+                  className="min-h-[48px] min-w-[48px] flex items-center justify-center bg-white border border-slate-200 text-slate-700 rounded-xl"
+                  aria-label="Navigate"
+                >
+                  <Navigation className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                onClick={handleStart}
+                className="flex-1 min-h-[48px] flex items-center justify-center gap-2 bg-emerald-600 text-white text-sm font-semibold rounded-xl"
+              >
+                <Play className="w-4 h-4" /> Start Job
+              </button>
+            </div>
+          )}
+          {assignment.status === 'in_progress' && (
+            <>
+              {!allTasksDone && <p className="text-xs text-amber-600 text-center">Complete all checklist items to finish</p>}
+              {afterPhotos.length === 0 && <p className="text-xs text-amber-600 text-center">Upload at least one after photo</p>}
+              {!hasSignature && <p className="text-xs text-amber-600 text-center">Capture customer signature before submitting</p>}
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setShowPauseModal(true)}
+                  className="min-h-[48px] min-w-[48px] flex items-center justify-center bg-white border border-slate-200 text-slate-700 rounded-xl"
+                  aria-label="Pause"
+                >
+                  <Pause className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={handleComplete}
+                  disabled={!canComplete || completing}
+                  className="flex-1 min-h-[48px] flex items-center justify-center gap-2 bg-emerald-600 text-white text-sm font-semibold rounded-xl disabled:opacity-50"
+                >
+                  {completing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  Complete
+                </button>
+              </div>
+            </>
+          )}
+          {assignment.status === 'paused' && (
+            <button
+              onClick={() => resumeJob(assignmentId)}
+              className="w-full min-h-[48px] flex items-center justify-center gap-2 bg-emerald-600 text-white text-sm font-semibold rounded-xl"
+            >
+              <Play className="w-4 h-4" /> Resume
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Signature pad modal */}
       {showSignature && (

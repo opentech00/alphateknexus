@@ -13,7 +13,6 @@ interface QuoteDetails {
   quote_request: boolean;
   company?: string;
   position?: string;
-  whatsapp?: string;
   property_type?: string;
   city?: string;
   landmark?: string;
@@ -369,7 +368,6 @@ export function SmartSortQuotesTab() {
                 <DetailRow label="Company" value={selected.details?.company} />
                 <DetailRow label="Position" value={selected.details?.position} />
                 <DetailRow label="Phone" value={selected.contact_phone} />
-                <DetailRow label="WhatsApp" value={selected.details?.whatsapp} />
                 <DetailRow label="Email" value={selected.contact_email} />
               </Section>
 

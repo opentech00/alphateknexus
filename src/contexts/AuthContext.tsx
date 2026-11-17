@@ -323,9 +323,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: `Account created, but sign-in failed: ${signInError.message}` };
       }
 
+      const phoneRequired = fnData.phoneVerificationRequired === true;
+      const emailRequired = fnData.emailVerificationRequired === true || (fnData.emailVerificationRequired == null && requireEmail);
+
       try {
         await supabase.auth.refreshSession();
-        if (requireEmail) {
+        if (emailRequired) {
           const res = await supabase.functions.invoke('send-verification-code');
           if (res.error) {
             console.error('signUp: send-verification-code error:', res.error);
@@ -335,8 +338,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         console.error('signUp: verification send exception:', e);
       }
 
-      setNeedsPhoneVerification(false);
-      setNeedsEmailVerification(requireEmail);
+      setNeedsPhoneVerification(phoneRequired);
+      setNeedsEmailVerification(emailRequired);
       return { error: null };
     } catch {
       return { error: 'Could not create account. Please try again.' };

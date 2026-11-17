@@ -392,6 +392,11 @@ export function HrEmployeesPage() {
                     <button onClick={() => setViewEmp(e)} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors" title="View details">
                       <Eye className="w-3.5 h-3.5" />
                     </button>
+                    {e.user_id && (
+                      <button onClick={() => setViewEmp(e)} className="p-1.5 rounded-lg text-slate-400 hover:bg-amber-50 hover:text-amber-700 transition-colors" title="Reset password">
+                        <KeyRound className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button onClick={() => setEditEmp(e)} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors" title="Edit">
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -449,6 +454,10 @@ function ViewEmployeeModal({ employee: e, roles, onClose }: {
 }) {
   const [activity, setActivity] = useState<any[]>([]);
   const [loadingAct, setLoadingAct] = useState(true);
+  const [resetting, setResetting] = useState(false);
+  const [resetMsg, setResetMsg] = useState('');
+  const [resetErr, setResetErr] = useState('');
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -539,6 +548,84 @@ function ViewEmployeeModal({ employee: e, roles, onClose }: {
                 <><AlertCircle className="w-3.5 h-3.5 text-slate-400" /><span className="text-slate-400">No portal login</span></>
               )}
             </div>
+            {e.user_id && (
+              <div className="mt-3 space-y-2">
+                {resetErr && <ErrorBanner message={resetErr} />}
+                {resetMsg && (
+                  <div className="flex items-start gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-800">
+                    <CheckCircle2 className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    <p className="whitespace-pre-wrap">{resetMsg}</p>
+                  </div>
+                )}
+                {!showResetConfirm ? (
+                  <button
+                    type="button"
+                    onClick={() => { setShowResetConfirm(true); setResetErr(''); setResetMsg(''); }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-sm font-medium hover:bg-amber-100 transition-colors"
+                  >
+                    <KeyRound className="w-4 h-4" /> Reset password
+                  </button>
+                ) : (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-3">
+                    <p className="text-sm text-amber-900">
+                      Generate a temporary password, email it to <strong>{e.email}</strong>, and require a change on next login?
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowResetConfirm(false)}
+                        disabled={resetting}
+                        className="px-3 py-2 border border-slate-200 bg-white rounded-lg text-sm font-medium text-slate-700"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resetting}
+                        onClick={async () => {
+                          setResetting(true);
+                          setResetErr('');
+                          setResetMsg('');
+                          try {
+                            const { data: access } = await supabase
+                              .from('app_access')
+                              .select('app_type, is_active')
+                              .eq('employee_id', e.id)
+                              .maybeSingle();
+                            const isField = access?.app_type === 'field' && access.is_active;
+                            const { data, error } = await supabase.functions.invoke('admin-reset-password', {
+                              body: {
+                                targetUserId: e.user_id,
+                                accountKind: 'employee',
+                                loginUrl: `${window.location.origin}${isField ? '/field.html' : '/employee.html'}`,
+                              },
+                            });
+                            if (error || data?.error) {
+                              setResetErr(data?.error || error?.message || 'Password reset failed');
+                              return;
+                            }
+                            const lines = [data.email_message || 'Password reset complete.'];
+                            if (data.temporary_password) {
+                              lines.push(`Email failed — share this temporary password manually: ${data.temporary_password}`);
+                            }
+                            setResetMsg(lines.join('\n'));
+                            setShowResetConfirm(false);
+                          } catch (err: any) {
+                            setResetErr(err?.message || 'Password reset failed');
+                          } finally {
+                            setResetting(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700 disabled:opacity-50"
+                      >
+                        {resetting ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                        Confirm reset & email
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Recent activity */}
@@ -892,6 +979,7 @@ function AddEmployeeModal({ roles, services, onClose, onCreated }: {
   const [position, setPosition] = useState('');
   const [serviceId, setServiceId] = useState('');
   const [roleId, setRoleId] = useState('');
+  const [appType, setAppType] = useState<'employee' | 'field'>('employee');
   const [hireDate, setHireDate] = useState(new Date().toISOString().split('T')[0]);
 
   // Resume
@@ -984,7 +1072,8 @@ function AddEmployeeModal({ roles, services, onClose, onCreated }: {
           photo_url,
           resume_url: null,
           password,
-          dashboard_url: window.location.origin + '/employee.html',
+          app_type: appType,
+          dashboard_url: window.location.origin + (appType === 'field' ? '/field.html' : '/employee.html'),
         }),
       });
 
@@ -1220,6 +1309,22 @@ function AddEmployeeModal({ roles, services, onClose, onCreated }: {
                   type="date" value={hireDate} onChange={e => setHireDate(e.target.value)}
                   className={inputCls}
                 />
+              </div>
+              <div>
+                <label className={fieldLabelCls}>App <span className="text-red-500">*</span></label>
+                <select
+                  value={appType}
+                  onChange={e => setAppType(e.target.value === 'field' ? 'field' : 'employee')}
+                  className={inputCls}
+                >
+                  <option value="employee">Employee portal</option>
+                  <option value="field">Field staff</option>
+                </select>
+                {appType === 'field' && (
+                  <p className="text-xs text-slate-500 mt-1.5">
+                    They sign in at the field app, with Jobs and Attendance enabled. A division head can grant incidents later.
+                  </p>
+                )}
               </div>
             </div>
           </div>

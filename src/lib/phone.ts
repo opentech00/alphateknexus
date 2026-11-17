@@ -112,10 +112,6 @@ export function maskPhone(e164: string | null | undefined): string {
   return `${country} •• ••• ${last}`;
 }
 
-export function toWhatsAppRecipient(e164: string): string {
-  return onlyDigits(e164);
-}
-
 export function toMonimePhone(e164: string): string | null {
   const digits = onlyDigits(e164);
   if (digits.length === 11 && digits.startsWith('232')) return digits;

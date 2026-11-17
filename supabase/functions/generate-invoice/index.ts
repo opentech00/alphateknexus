@@ -1,6 +1,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { buildOfficialInvoiceHtml, parseInvoiceNotes } from '../_shared/companyDocs.ts';
 import { corsHeaders } from "../_shared/cors.ts";
+import { sendAppEmail } from "../_shared/emailDispatch.ts";
 
 interface LineItem {
   description: string;
@@ -141,35 +142,19 @@ Deno.serve(async (req: Request) => {
         service_slug: 'finance',
       });
 
-      // Send real email via Resend if configured
       let emailSent = false;
       let emailError: string | null = null;
-      const resendKey = Deno.env.get('RESEND_API_KEY');
-      if (resendKey) {
-        try {
-          const resendRes = await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: {
-              'Authorization': `Bearer ${resendKey}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              from: 'Alphatek Global SL Limited <noreply@alphateknexus.com>',
-              to: [email],
-              subject: `Invoice ${invoice.invoice_number} from Alphatek Global SL Limited`,
-              html,
-            }),
-          });
-          if (resendRes.ok) {
-            emailSent = true;
-          } else {
-            emailError = await resendRes.text();
-            console.error('Resend API error:', emailError);
-          }
-        } catch (err) {
-          emailError = err.message;
-          console.error('Email send error:', err.message);
-        }
+      const sent = await sendAppEmail({
+        to: email,
+        subject: `Invoice ${invoice.invoice_number} from Alphatek Global SL Limited`,
+        html,
+        text: `Invoice ${invoice.invoice_number} from Alphatek Global SL Limited.`,
+      }, supabase);
+      if (sent.ok) {
+        emailSent = true;
+      } else {
+        emailError = sent.error || 'Email delivery failed';
+        console.error('Invoice email error:', emailError);
       }
 
       // Log the email attempt

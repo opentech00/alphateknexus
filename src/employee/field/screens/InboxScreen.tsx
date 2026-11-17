@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Bell, CheckCircle2, AlertTriangle, Briefcase, Clock, ChevronRight } from 'lucide-react';
+import { Bell, AlertTriangle, Briefcase, ChevronRight } from 'lucide-react';
 import { useFieldStaff } from '../FieldStaffContext';
 import { STATUS_META } from '../types';
 
@@ -12,9 +12,10 @@ interface InboxItem {
   icon: typeof Bell;
   color: string;
   bg: string;
+  assignmentId?: string;
 }
 
-export function InboxScreen() {
+export function InboxScreen({ onOpenJob }: { onOpenJob?: (id: string) => void }) {
   const { assignments, incidents } = useFieldStaff();
 
   const items = useMemo((): InboxItem[] => {
@@ -36,6 +37,7 @@ export function InboxScreen() {
           icon: Briefcase,
           color: sm.color,
           bg: sm.bg,
+          assignmentId: a.id,
         };
       });
 
@@ -70,7 +72,13 @@ export function InboxScreen() {
           {items.map(item => {
             const Icon = item.icon;
             return (
-              <div key={item.id} className="bg-white rounded-2xl border border-slate-200 p-4 flex items-start gap-3 shadow-sm">
+              <button
+                key={item.id}
+                type="button"
+                disabled={!item.assignmentId || !onOpenJob}
+                onClick={() => item.assignmentId && onOpenJob?.(item.assignmentId)}
+                className="w-full text-left bg-white rounded-2xl border border-slate-200 p-4 flex items-start gap-3 shadow-sm disabled:cursor-default"
+              >
                 <div className={`w-9 h-9 ${item.bg} rounded-xl flex items-center justify-center flex-shrink-0`}>
                   <Icon className={`w-4.5 h-4.5 ${item.color}`} />
                 </div>
@@ -81,7 +89,8 @@ export function InboxScreen() {
                     {new Date(item.time).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                   </p>
                 </div>
-              </div>
+                {item.assignmentId && onOpenJob && <ChevronRight className="w-4 h-4 text-slate-300 mt-1 flex-shrink-0" />}
+              </button>
             );
           })}
         </div>

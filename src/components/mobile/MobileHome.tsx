@@ -220,7 +220,14 @@ export function MobileHome({ onNavigate, onSelectService, onOpenBooking }: Props
   };
 
   const activeBookings = bookings.filter(b => ['pending', 'confirmed', 'in_progress'].includes(b.status));
-  const recentBookings = bookings.slice(0, 5);
+  const nowBooking = activeBookings.find((b) => b.status === 'in_progress')
+    || [...activeBookings].sort((a, b) => {
+      const da = `${a.scheduled_date || ''} ${a.scheduled_time || ''}`;
+      const db = `${b.scheduled_date || ''} ${b.scheduled_time || ''}`;
+      return da.localeCompare(db);
+    })[0]
+    || null;
+  const recentBookings = bookings.filter((b) => b.id !== nowBooking?.id).slice(0, 4);
 
   const pullIndicatorHeight = refreshing ? 40 : pulling ? Math.round(progress * 40) : 0;
 
@@ -287,29 +294,60 @@ export function MobileHome({ onNavigate, onSelectService, onOpenBooking }: Props
       </div>
 
       <div className="px-4 sm:px-5 space-y-4">
+        {nowBooking ? (
+          <section className="rounded-3xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4 shadow-sm motion-safe:animate-[fadeInUp_0.4s_ease-out_both]">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">Now</p>
+            <h1 className="mt-1 text-lg font-bold text-slate-900 dark:text-slate-100 leading-tight">
+              {nowBooking.services?.name || 'Service'}
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              {nowBooking.scheduled_date
+                ? new Date(nowBooking.scheduled_date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+                : 'Scheduled'}
+              {nowBooking.scheduled_time ? ` · ${nowBooking.scheduled_time}` : ''}
+            </p>
+            {nowBooking.location && (
+              <p className="mt-1 flex items-center gap-1 text-xs text-slate-400 truncate">
+                <MapPin className="w-3.5 h-3.5 flex-shrink-0" /> {nowBooking.location}
+              </p>
+            )}
+            <div className="mt-3">
+              <JobProgress status={nowBooking.status} compact />
+            </div>
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => { vibrate('light'); onOpenBooking(nowBooking.id); }}
+                className="flex-1 min-h-[44px] rounded-xl bg-[#173362] text-white text-sm font-semibold"
+              >
+                {nowBooking.status === 'in_progress' ? 'Track job' : 'Open booking'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { vibrate('light'); onNavigate('services'); }}
+                className="flex-1 min-h-[44px] rounded-xl border border-slate-200 text-sm font-semibold text-slate-700"
+              >
+                Book a service
+              </button>
+            </div>
+          </section>
+        ) : (
+          <section className="rounded-3xl bg-gradient-to-br from-[#173362] via-[#1d4f94] to-emerald-600 p-5 text-white shadow-lg motion-safe:animate-[fadeInUp_0.4s_ease-out_both]">
+            <p className="text-sm font-semibold text-white/80">Hello, {firstName}</p>
+            <h1 className="mt-1 text-xl font-bold leading-tight">Book a service</h1>
+            <p className="mt-1 text-sm text-white/80">Security, cleaning, logistics, and waste — one team.</p>
+            <button
+              type="button"
+              onClick={() => { vibrate('light'); onNavigate('services'); }}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-[#173362]"
+            >
+              Browse services <ArrowRight className="w-4 h-4" />
+            </button>
+          </section>
+        )}
+
         <DueInvoicesBanner onOpen={() => onNavigate('billing')} />
         <SmartSortHomeCard onNavigate={onNavigate} />
-
-        <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#173362] via-[#1d4f94] to-emerald-600 p-5 text-white shadow-lg shadow-blue-900/20 motion-safe:animate-[fadeInUp_0.45s_ease-out_both]">
-          <div className="pointer-events-none absolute -right-10 -top-12 h-36 w-36 rounded-full bg-white/10" />
-          <div className="pointer-events-none absolute -left-8 bottom-0 h-24 w-24 rounded-full bg-emerald-300/20" />
-          <h1 className="text-[1.65rem] leading-tight font-bold tracking-tight">
-            Hello, {firstName}
-          </h1>
-          <p className="mt-2 text-sm font-semibold leading-5 text-white">
-            Smart Solutions. A Safer Tomorrow.
-          </p>
-          <p className="mt-1 max-w-[18rem] text-sm leading-5 text-white/80">
-            Security, cleaning, logistics, and waste — one team, booked in minutes.
-          </p>
-          <button
-            type="button"
-            onClick={() => { vibrate('light'); onNavigate('services'); }}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-[#173362] shadow-sm active:scale-[0.98] transition-transform"
-          >
-            Browse services <ArrowRight className="w-4 h-4" />
-          </button>
-        </section>
 
         <div className="grid grid-cols-3 gap-2.5 motion-safe:animate-[fadeInUp_0.45s_ease-out_0.05s_both]">
           {([

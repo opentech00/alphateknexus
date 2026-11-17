@@ -54,7 +54,7 @@ Deno.serve(async (req: Request) => {
 
     const pepper = requireOtpPepper();
     if (!pepper) {
-      console.error("verify-whatsapp-otp: PHONE_OTP_PEPPER is not configured");
+      console.error("verify-phone-otp: PHONE_OTP_PEPPER is not configured");
       return json({ error: "Phone verification is not configured." }, 500);
     }
 
@@ -82,13 +82,13 @@ Deno.serve(async (req: Request) => {
       .eq("id", authData.user.id);
 
     if (profileError) {
-      console.error("verify-whatsapp-otp: failed to update profile:", profileError.message);
+      console.error("verify-phone-otp: failed to update profile:", profileError.message);
       return json({ error: "Failed to complete verification. Please try again." }, 500);
     }
 
     return json({ success: true, verified: true });
   } catch (err) {
-    console.error("verify-whatsapp-otp error:", err);
+    console.error("verify-phone-otp error:", err);
     return json({ error: "Could not verify phone" }, 500);
   }
 });

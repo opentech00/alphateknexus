@@ -27,7 +27,7 @@ Set these in the Vercel project (**Settings → Environment Variables**), for Pr
 
 `VITE_*` values are baked into the client bundle at build time. After changing them, trigger a new deploy.
 
-**Do not** add `SUPABASE_SERVICE_ROLE_KEY`, `WHATSAPP_TOKEN`, `PHONE_OTP_PEPPER`, or any other server secret to Vercel. This frontend must never ship those values. WhatsApp OTP secrets belong only in Supabase Edge Function secrets.
+**Do not** add `SUPABASE_SERVICE_ROLE_KEY`, `PHONE_OTP_PEPPER`, `MESSAGING_SECRETS_KEY`, `RESEND_API_KEY`, Twilio keys, or any other server secret to Vercel. This frontend must never ship those values. Mail/SMS keys are saved encrypted from Admin → Settings → Messaging, or as Supabase Edge Function secrets.
 
 Mapbox geocoding/directions use the `MAPBOX_ACCESS_TOKEN` **Supabase Edge Function secret**, not a Vercel variable.
 
