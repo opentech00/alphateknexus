@@ -36,6 +36,7 @@ export interface Payslip {
   gross_pay: number;
   total_deductions: number;
   net_pay: number;
+  pay_date: string | null;
   payment_method: PaymentMethod;
   bank_name: string | null;
   account_name: string | null;
@@ -64,6 +65,7 @@ export const SUGGESTED_EARNINGS: { code: string; label: string }[] = [
   { code: 'transport', label: 'Transport allowance' },
   { code: 'housing', label: 'Housing allowance' },
   { code: 'overtime', label: 'Overtime' },
+  { code: 'medical', label: 'Medical' },
   { code: 'bonus', label: 'Bonus' },
 ];
 
@@ -100,8 +102,17 @@ export function resolveLineAmount(line: PayslipLine, basic: number): number {
   return roundMoney(line.amount);
 }
 
+export function medicalBeforeBonus(lines: PayslipLine[]): PayslipLine[] {
+  const bonusIndex = lines.findIndex((line) => line.code === 'bonus');
+  if (bonusIndex < 0) return lines;
+  const after = lines.slice(bonusIndex);
+  const medical = after.filter((line) => line.code === 'medical');
+  if (!medical.length) return lines;
+  return [...lines.slice(0, bonusIndex), ...medical, ...after.filter((line) => line.code !== 'medical')];
+}
+
 export function payslipTotals(earnings: PayslipLine[], deductions: PayslipLine[], basic: number) {
-  const resolvedEarnings = earnings.map((l) => ({ ...l, amount: resolveLineAmount(l, basic) }));
+  const resolvedEarnings = medicalBeforeBonus(earnings).map((l) => ({ ...l, amount: resolveLineAmount(l, basic) }));
   const resolvedDeductions = deductions.map((l) => ({ ...l, amount: resolveLineAmount(l, basic) }));
   const gross_pay = roundMoney(resolvedEarnings.reduce((s, l) => s + l.amount, 0));
   const total_deductions = roundMoney(resolvedDeductions.reduce((s, l) => s + l.amount, 0));
@@ -123,6 +134,18 @@ export function periodBounds(year: number, month: number): { start: string; end:
 
 export function periodLabel(year: number, month: number): string {
   return new Date(year, month - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+}
+
+export function isValidPayDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function formatPayDate(value: string): string {
+  return new Date(`${value}T00:00:00Z`).toLocaleDateString('en-GB', {
+    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+  });
 }
 
 export function currentPeriod(): { year: number; month: number } {

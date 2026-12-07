@@ -5,7 +5,7 @@ import { toast } from '../../components/toast/toast';
 import { downloadBlob } from '../../lib/payslipPdf';
 import { ErrorBanner } from '../components/ui';
 import type { Employee } from './types';
-import { periodLabel, type EmployeeCompensation, type Payslip } from './payslip';
+import { formatPayDate, periodLabel, type EmployeeCompensation, type Payslip } from './payslip';
 import {
   buildTemplateCsv,
   draftInsertPayload,
@@ -236,7 +236,8 @@ export function BulkPayslipImportModal({
             </div>
             <div className="rounded-xl border border-slate-200 p-3 bg-slate-50">
               <p className="font-semibold text-slate-800">Columns</p>
-              <p className="text-xs text-slate-500 mt-1">basic_salary, transport, housing, overtime, bonus, nassit, paye, advance, unpaid_leave, <code>earning_*</code> / <code>deduction_*</code> for extras, payment_method, bank fields, notes.</p>
+              <p className="text-xs text-slate-500 mt-1">basic_salary, transport, housing, overtime, medical, bonus, nassit, paye, advance, unpaid_leave, <code>earning_*</code> / <code>deduction_*</code> for extras, payment_method, bank fields, notes.</p>
+              <p className="text-xs text-slate-500 mt-1">Optional <code>pay_date</code> (YYYY-MM-DD) is separate from the selected pay period. Blank leaves a draft’s date unchanged.</p>
             </div>
             <div className="rounded-xl border border-slate-200 p-3 bg-slate-50">
               <p className="font-semibold text-slate-800">PDF</p>
@@ -294,6 +295,7 @@ export function BulkPayslipImportModal({
                     <tr className="text-left text-[11px] uppercase tracking-wider text-slate-400 border-b border-slate-100">
                       <th className="px-3 py-2">Row</th>
                       <th className="px-3 py-2">Employee</th>
+                      <th className="px-3 py-2">Pay date</th>
                       <th className="px-3 py-2 text-right">Gross</th>
                       <th className="px-3 py-2 text-right">Deductions</th>
                       <th className="px-3 py-2 text-right">Net</th>
@@ -301,24 +303,28 @@ export function BulkPayslipImportModal({
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((row) => (
-                      <tr key={`${row.line}-${row.employeeRef}`} className="border-b border-slate-50">
-                        <td className="px-3 py-2 text-xs text-slate-400">{row.line}</td>
-                        <td className="px-3 py-2">
-                          <p className="font-medium text-slate-900">{row.employee?.full_name || '—'}</p>
-                          <p className="text-xs text-slate-400 font-mono">{row.employeeRef}</p>
-                        </td>
-                        <td className="px-3 py-2 text-right">{row.payload ? money(row.payload.gross_pay) : '—'}</td>
-                        <td className="px-3 py-2 text-right">{row.payload ? money(row.payload.total_deductions) : '—'}</td>
-                        <td className="px-3 py-2 text-right font-medium">{row.payload ? money(row.payload.net_pay) : '—'}</td>
-                        <td className="px-3 py-2">
-                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${ACTION_STYLE[row.action]}`}>
-                            {row.action === 'error' ? <AlertCircle className="w-3 h-3" /> : <Check className="w-3 h-3" />}
-                            {row.message}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                    {rows.map((row) => {
+                      const payDate = row.payload?.pay_date ?? row.existing?.pay_date;
+                      return (
+                        <tr key={`${row.line}-${row.employeeRef}`} className="border-b border-slate-50">
+                          <td className="px-3 py-2 text-xs text-slate-400">{row.line}</td>
+                          <td className="px-3 py-2">
+                            <p className="font-medium text-slate-900">{row.employee?.full_name || '—'}</p>
+                            <p className="text-xs text-slate-400 font-mono">{row.employeeRef}</p>
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">{payDate ? formatPayDate(payDate) : '—'}</td>
+                          <td className="px-3 py-2 text-right">{row.payload ? money(row.payload.gross_pay) : '—'}</td>
+                          <td className="px-3 py-2 text-right">{row.payload ? money(row.payload.total_deductions) : '—'}</td>
+                          <td className="px-3 py-2 text-right font-medium">{row.payload ? money(row.payload.net_pay) : '—'}</td>
+                          <td className="px-3 py-2">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${ACTION_STYLE[row.action]}`}>
+                              {row.action === 'error' ? <AlertCircle className="w-3 h-3" /> : <Check className="w-3 h-3" />}
+                              {row.message}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

@@ -16,8 +16,10 @@ import {
   currentPeriod,
   emptyLine,
   fileExt,
+  isValidPayDate,
   linesFromCompensation,
   maskAccount,
+  medicalBeforeBonus,
   monthInputValue,
   parseMonthInput,
   payslipAttachmentPath,
@@ -73,6 +75,7 @@ function pdfInput(emp: Employee, slip: Payslip, earnings: PayslipLine[], deducti
     grossPay: slip.gross_pay,
     totalDeductions: slip.total_deductions,
     netPay: slip.net_pay,
+    payDate: slip.pay_date,
     paymentMethod: slip.payment_method,
     bankName: slip.bank_name,
     accountName: slip.account_name,
@@ -371,9 +374,9 @@ export function HrPayslipsPage() {
   };
 
   const issueSlip = async (emp: Employee, slip: Payslip, extras?: { earnings: PayslipLine[]; deductions: PayslipLine[] }) => {
-    const basic = Number(compensation[emp.id]?.basic_salary) || extras?.earnings.find((l) => l.code === 'basic')?.amount || 0;
     const earnings = extras?.earnings ?? slip.earnings;
     const deductions = extras?.deductions ?? slip.deductions;
+    const basic = earnings.find((l) => l.code === 'basic')?.amount ?? (Number(compensation[emp.id]?.basic_salary) || 0);
     const totals = payslipTotals(earnings, deductions, basic);
     if (!canIssue(totals.earnings, totals.net_pay, basic)) {
       toast.error(`Cannot issue ${emp.full_name}: add earnings and keep net pay at or above zero`);
@@ -698,7 +701,7 @@ export function HrPayslipsPage() {
         <PayslipEditorModal
           employee={editing.employee}
           slip={editing.slip}
-          basic={Number(compensation[editing.employee.id]?.basic_salary) || 0}
+          templateBasic={Number(compensation[editing.employee.id]?.basic_salary) || 0}
           unpaidDays={unpaidByEmp.get(editing.employee.id) || 0}
           onClose={() => setEditing(null)}
           onSaved={async () => { setEditing(null); await load(); }}
@@ -747,7 +750,7 @@ export function HrPayslipsPage() {
 function PayslipEditorModal({
   employee,
   slip,
-  basic,
+  templateBasic,
   unpaidDays,
   onClose,
   onSaved,
@@ -755,15 +758,16 @@ function PayslipEditorModal({
 }: {
   employee: Employee;
   slip: Payslip;
-  basic: number;
+  templateBasic: number;
   unpaidDays: number;
   onClose: () => void;
   onSaved: () => void;
   onIssue: (updated: { slip: Payslip; earnings: PayslipLine[]; deductions: PayslipLine[] }) => void;
 }) {
   const readOnly = slip.status === 'issued';
-  const [earnings, setEarnings] = useState<PayslipLine[]>(slip.earnings);
+  const [earnings, setEarnings] = useState<PayslipLine[]>(() => medicalBeforeBonus(slip.earnings));
   const [deductions, setDeductions] = useState<PayslipLine[]>(slip.deductions);
+  const [payDate, setPayDate] = useState(slip.pay_date || '');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(slip.payment_method);
   const [bankName, setBankName] = useState(slip.bank_name || '');
   const [accountName, setAccountName] = useState(slip.account_name || '');
@@ -772,7 +776,18 @@ function PayslipEditorModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const basic = earnings.find((l) => l.code === 'basic')?.amount ?? templateBasic;
   const totals = payslipTotals(earnings, deductions, basic);
+  const fields = {
+    ...totals,
+    pay_date: payDate || null,
+    payment_method: paymentMethod,
+    bank_name: bankName.trim() || null,
+    account_name: accountName.trim() || null,
+    account_number: accountNumber.trim() || null,
+    notes: notes.trim() || null,
+  };
+  const invalidDate = payDate !== '' && !isValidPayDate(payDate);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -781,25 +796,20 @@ function PayslipEditorModal({
   }, [onClose]);
 
   const persist = async (andIssue: boolean) => {
+    if (invalidDate) return;
     setSaving(true);
     setError('');
-    const payload = {
-      earnings: totals.earnings,
-      deductions: totals.deductions,
-      gross_pay: totals.gross_pay,
-      total_deductions: totals.total_deductions,
-      net_pay: totals.net_pay,
-      payment_method: paymentMethod,
-      bank_name: bankName.trim() || null,
-      account_name: accountName.trim() || null,
-      account_number: accountNumber.trim() || null,
-      notes: notes.trim() || null,
-      updated_at: new Date().toISOString(),
-    };
-    const { error: err } = await supabase.from('payslips').update(payload).eq('id', slip.id);
+    const payload = { ...fields, updated_at: new Date().toISOString() };
+    const { data, error: err } = await supabase.from('payslips')
+      .update(payload).eq('id', slip.id).eq('status', 'draft').select('id').maybeSingle();
     setSaving(false);
-    if (err) { setError(err.message); toast.error(err.message); return; }
-    const next: Payslip = { ...slip, ...payload, earnings: totals.earnings, deductions: totals.deductions };
+    if (err || !data) {
+      const message = err?.message || 'This payslip is no longer a draft. Close the editor and refresh the list.';
+      setError(message);
+      toast.error(message);
+      return;
+    }
+    const next: Payslip = { ...slip, ...payload };
     if (andIssue) onIssue({ slip: next, earnings: totals.earnings, deductions: totals.deductions });
     else {
       toast.success('Draft saved');
@@ -808,7 +818,8 @@ function PayslipEditorModal({
   };
 
   const preview = async () => {
-    const blob = await buildPayslipPdfBlob(pdfInput(employee, { ...slip, ...totals, payment_method: paymentMethod, bank_name: bankName, account_name: accountName, account_number: accountNumber, notes }, totals.earnings, totals.deductions));
+    if (invalidDate) return;
+    const blob = await buildPayslipPdfBlob(pdfInput(employee, { ...slip, ...fields }, totals.earnings, totals.deductions));
     downloadBlob(blob, `payslip-${employee.employee_number}-preview.pdf`);
   };
 
@@ -840,7 +851,7 @@ function PayslipEditorModal({
               {unpaidDays} unpaid leave day{unpaidDays === 1 ? '' : 's'} overlap this period. Hint only — add a deduction if needed.
             </p>
           )}
-          <LineTable title="Earnings" lines={earnings} basic={basic} suggestions={SUGGESTED_EARNINGS} readOnly={readOnly} onChange={setEarnings} />
+          <LineTable title="Earnings" lines={earnings} basic={basic} suggestions={SUGGESTED_EARNINGS} readOnly={readOnly} onChange={(lines) => setEarnings(medicalBeforeBonus(lines))} />
           <LineTable title="Deductions" lines={deductions} basic={basic} suggestions={SUGGESTED_DEDUCTIONS} readOnly={readOnly} onChange={setDeductions} />
 
           <div className="grid grid-cols-3 gap-3 bg-slate-50 rounded-xl p-4">
@@ -859,6 +870,20 @@ function PayslipEditorModal({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className={fieldLabelCls} htmlFor="pay-date">Pay date <span className="font-normal text-slate-400">(optional)</span></label>
+              <input
+                type="date"
+                id="pay-date"
+                readOnly={readOnly}
+                value={payDate}
+                onChange={(e) => setPayDate(e.target.value)}
+                aria-invalid={invalidDate}
+                aria-describedby={invalidDate ? 'pay-date-error' : undefined}
+                className={inputCls}
+              />
+              {invalidDate && <p id="pay-date-error" className="mt-1 text-xs text-red-600">Enter a valid pay date.</p>}
+            </div>
             <div>
               <label className={fieldLabelCls} htmlFor="pay-method">Payment method</label>
               <select id="pay-method" disabled={readOnly} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)} className={inputCls}>
@@ -890,13 +915,13 @@ function PayslipEditorModal({
         </div>
 
         <div className="px-6 py-4 border-t border-slate-100 flex flex-wrap justify-end gap-2">
-          <button type="button" onClick={preview} className="min-h-[44px] px-4 border border-slate-200 rounded-xl text-sm font-medium hover:bg-slate-50">Preview PDF</button>
+          <button type="button" disabled={invalidDate} onClick={preview} className="min-h-[44px] px-4 border border-slate-200 rounded-xl text-sm font-medium hover:bg-slate-50 disabled:opacity-50">Preview PDF</button>
           {!readOnly && (
             <>
-              <button type="button" disabled={saving} onClick={() => persist(false)} className="min-h-[44px] px-4 border border-slate-200 rounded-xl text-sm font-medium hover:bg-slate-50 disabled:opacity-50">
+              <button type="button" disabled={saving || invalidDate} onClick={() => persist(false)} className="min-h-[44px] px-4 border border-slate-200 rounded-xl text-sm font-medium hover:bg-slate-50 disabled:opacity-50">
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save draft'}
               </button>
-              <button type="button" disabled={saving} onClick={() => persist(true)} className="min-h-[44px] px-4 bg-emerald-600 text-white rounded-xl text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50">
+              <button type="button" disabled={saving || invalidDate} onClick={() => persist(true)} className="min-h-[44px] px-4 bg-emerald-600 text-white rounded-xl text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50">
                 Issue
               </button>
             </>

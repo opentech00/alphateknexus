@@ -6,6 +6,7 @@ import { ErrorBanner } from '../components/ui';
 import {
   asLines,
   emptyLine,
+  medicalBeforeBonus,
   SUGGESTED_DEDUCTIONS,
   SUGGESTED_EARNINGS,
   type EmployeeCompensation,
@@ -136,7 +137,7 @@ export function CompensationEditor({ employeeId }: { employeeId: string }) {
       setAccountName(row?.account_name || '');
       setAccountNumber(row?.account_number || '');
       setNotes(row?.notes || '');
-      setEarnings(asLines(row?.default_earnings));
+      setEarnings(medicalBeforeBonus(asLines(row?.default_earnings)));
       setDeductions(asLines(row?.default_deductions));
       setLoading(false);
     })();
@@ -212,7 +213,7 @@ export function CompensationEditor({ employeeId }: { employeeId: string }) {
           <input id={`acct-no-${employeeId}`} value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} className={inputCls} autoComplete="off" />
         </div>
       </div>
-      <LineEditor title="Default earnings" lines={earnings} suggestions={SUGGESTED_EARNINGS} onChange={setEarnings} />
+      <LineEditor title="Default earnings" lines={earnings} suggestions={SUGGESTED_EARNINGS} onChange={(lines) => setEarnings(medicalBeforeBonus(lines))} />
       <LineEditor title="Default deductions" lines={deductions} suggestions={SUGGESTED_DEDUCTIONS} onChange={setDeductions} />
       <div>
         <label className={fieldLabelCls} htmlFor={`notes-${employeeId}`}>Notes</label>

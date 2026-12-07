@@ -6,7 +6,7 @@ import {
   formatLe,
 } from './companyDocs';
 import type { PaymentMethod, PayslipLine } from '../admin/hr/payslip';
-import { PAYMENT_METHOD_LABEL, periodLabel } from '../admin/hr/payslip';
+import { formatPayDate, medicalBeforeBonus, PAYMENT_METHOD_LABEL, periodLabel } from '../admin/hr/payslip';
 
 export interface PayslipPdfInput {
   periodYear: number;
@@ -21,6 +21,7 @@ export interface PayslipPdfInput {
   grossPay: number;
   totalDeductions: number;
   netPay: number;
+  payDate?: string | null;
   paymentMethod: PaymentMethod;
   bankName: string | null;
   accountName: string | null;
@@ -111,6 +112,9 @@ export async function buildPayslipPdfBlob(input: PayslipPdfInput): Promise<Blob>
     const acct = [input.bankName, input.accountName, input.accountNumber].filter(Boolean).join(' · ');
     meta.push(['Bank', acct]);
   }
+  if (input.payDate) {
+    meta.push(['Pay date', formatPayDate(input.payDate)]);
+  }
   if (input.issuedAt) {
     meta.push(['Issued', new Date(input.issuedAt).toLocaleDateString('en-GB', {
       day: 'numeric', month: 'short', year: 'numeric',
@@ -129,7 +133,7 @@ export async function buildPayslipPdfBlob(input: PayslipPdfInput): Promise<Blob>
     y += 5;
   });
 
-  const earningsBody = moneyCells(input.earnings);
+  const earningsBody = moneyCells(medicalBeforeBonus(input.earnings));
   autoTable(doc, {
     startY: y + 2,
     head: [['Earnings', 'Amount']],

@@ -1,5 +1,6 @@
 import type { Employee } from './types';
 import {
+  isValidPayDate,
   linesFromCompensation,
   payslipAttachmentPath,
   payslipTotals,
@@ -26,6 +27,7 @@ export interface PayslipImportPayload {
   gross_pay: number;
   total_deductions: number;
   net_pay: number;
+  pay_date?: string;
   payment_method: PaymentMethod;
   bank_name: string | null;
   account_name: string | null;
@@ -155,6 +157,7 @@ export async function readTableFile(file: File): Promise<string[][]> {
 const EMPLOYEE_KEYS = ['employee_number', 'employee_id', 'employee_no', 'emp_no', 'staff_id', 'staff_number', 'id_number'];
 const EMAIL_KEYS = ['email', 'employee_email'];
 const PERIOD_KEYS = ['period', 'month', 'pay_period'];
+const PAY_DATE_KEYS = ['pay_date', 'payment_date', 'date'];
 const BASIC_KEYS = ['basic_salary', 'basic', 'basic_pay'];
 const NOTES_KEYS = ['notes', 'note', 'remarks'];
 
@@ -165,6 +168,7 @@ interface ColumnMap {
   employee: number;
   email: number;
   period: number;
+  payDate: number;
   basic: number;
   notes: number;
   paymentMethod: number;
@@ -207,6 +211,7 @@ function mapColumns(headerRow: string[]): ColumnMap {
     employee: findIndex(headers, EMPLOYEE_KEYS),
     email: findIndex(headers, EMAIL_KEYS),
     period: findIndex(headers, PERIOD_KEYS),
+    payDate: findIndex(headers, PAY_DATE_KEYS),
     basic: findIndex(headers, BASIC_KEYS),
     notes: findIndex(headers, NOTES_KEYS),
     paymentMethod: findIndex(headers, ['payment_method', 'pay_method']),
@@ -321,6 +326,12 @@ export function validateImportTable(table: string[][], ctx: PayslipImportContext
       continue;
     }
 
+    const payDate = cols.payDate >= 0 ? clean(cells[cols.payDate]) : null;
+    if (payDate && !isValidPayDate(payDate)) {
+      rows.push({ ...base, message: `Invalid pay date "${payDate}" (use YYYY-MM-DD)` });
+      continue;
+    }
+
     const comp = ctx.compensation[employee.id] || null;
 
     const bad: string[] = [];
@@ -393,6 +404,7 @@ export function validateImportTable(table: string[][], ctx: PayslipImportContext
         gross_pay: totals.gross_pay,
         total_deductions: totals.total_deductions,
         net_pay: totals.net_pay,
+        ...(payDate ? { pay_date: payDate } : {}),
         payment_method: method,
         bank_name: bankName,
         account_name: accountName,
@@ -466,10 +478,12 @@ export function pdfAttachmentPath(emp: Employee, year: number, month: number): s
 export const IMPORT_TEMPLATE_HEADERS = [
   'employee_number',
   'period',
+  'pay_date',
   'basic_salary',
   'transport',
   'housing',
   'overtime',
+  'medical',
   'bonus',
   'nassit',
   'paye',
@@ -480,7 +494,7 @@ export const IMPORT_TEMPLATE_HEADERS = [
   'account_name',
   'account_number',
   'notes',
-];
+] as const;
 
 function csvCell(v: string): string {
   return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
@@ -490,11 +504,14 @@ export function buildTemplateCsv(year: number, month: number, employees: Employe
   const period = `${year}-${String(month).padStart(2, '0')}`;
   const sample = employees.slice(0, 3);
   const lines = [IMPORT_TEMPLATE_HEADERS.join(',')];
+  const addRow = (values: Partial<Record<(typeof IMPORT_TEMPLATE_HEADERS)[number], string>>) => {
+    lines.push(IMPORT_TEMPLATE_HEADERS.map((header) => csvCell(values[header] ?? '')).join(','));
+  };
   if (sample.length === 0) {
-    lines.push(['ATN-0001', period, '1500000', '', '', '', '', '', '', '', '', 'bank_transfer', '', '', '', ''].map(csvCell).join(','));
+    addRow({ employee_number: 'ATN-0001', period, basic_salary: '1500000', payment_method: 'bank_transfer' });
   } else {
     for (const e of sample) {
-      lines.push([e.employee_number, period, '', '', '', '', '', '', '', '', '', '', '', '', '', ''].map(csvCell).join(','));
+      addRow({ employee_number: e.employee_number, period });
     }
   }
   return `${lines.join('\r\n')}\r\n`;
