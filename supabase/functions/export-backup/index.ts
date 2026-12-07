@@ -106,7 +106,7 @@ Deno.serve(async (req: Request) => {
     const { error: logError } = await supabase.from('backup_history').insert({
       created_by: user.id,
       tables_included: TABLES,
-      table_counts,
+      table_counts: tableCounts,
       file_size_bytes: fileSize,
       status: 'completed',
       storage_path: storagePath,

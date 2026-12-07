@@ -9,6 +9,7 @@ import { toast } from '../../components/toast/toast';
 import { formatLe } from '../../lib/companyDocs';
 import { buildPayslipPdfBlob, downloadBlob } from '../../lib/payslipPdf';
 import { DIVISIONS, STATUS_META, type Employee } from '../hr/types';
+import { BulkPayslipImportModal } from '../hr/BulkPayslipImportModal';
 import {
   asLines,
   canIssue,
@@ -205,6 +206,7 @@ export function HrPayslipsPage() {
   const [editing, setEditing] = useState<{ employee: Employee; slip: Payslip } | null>(null);
   const [voiding, setVoiding] = useState<{ employee: Employee; slip: Payslip } | null>(null);
   const [voidReason, setVoidReason] = useState('');
+  const [showBulk, setShowBulk] = useState(false);
   const attachRef = useRef<HTMLInputElement>(null);
   const attachFor = useRef<{ employee: Employee; slip: Payslip } | null>(null);
 
@@ -521,6 +523,14 @@ export function HrPayslipsPage() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              onClick={() => setShowBulk(true)}
+              disabled={working || loading}
+              className="inline-flex items-center gap-2 min-h-[44px] px-4 bg-white border border-slate-200 text-sm font-semibold rounded-xl hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Upload className="w-4 h-4" /> Bulk upload
+            </button>
+            <button
+              type="button"
               onClick={generateMissing}
               disabled={working}
               className="inline-flex items-center gap-2 min-h-[44px] px-4 bg-white border border-slate-200 text-sm font-semibold rounded-xl hover:bg-slate-50 disabled:opacity-50"
@@ -701,6 +711,18 @@ export function HrPayslipsPage() {
             setWorking(false);
             if (ok) { setEditing(null); await load(); }
           }}
+        />
+      )}
+
+      {showBulk && (
+        <BulkPayslipImportModal
+          year={year}
+          month={month}
+          employees={roster}
+          compensation={compensation}
+          liveByEmp={liveByEmp}
+          onClose={() => setShowBulk(false)}
+          onDone={load}
         />
       )}
 
