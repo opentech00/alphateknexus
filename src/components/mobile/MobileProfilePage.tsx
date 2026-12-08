@@ -287,7 +287,6 @@ export function MobileProfilePage({ onMobileNav, onNavigate, onQuickBook, onRebo
         <div className="p-4">
           <PaymentsHub
             onNavigate={(page) => { setActiveModal(null); onNavigate(page); }}
-            onChooseService={() => { setActiveModal(null); onMobileNav('services'); }}
           />
         </div>
       </BottomSheet>

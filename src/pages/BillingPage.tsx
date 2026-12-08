@@ -10,6 +10,7 @@ import { FailedPaymentNote } from '../components/FailedPaymentNote';
 import { loadLatestFailedMonime, type FailedPaymentAttempt } from '../lib/paymentAttempts';
 import { PortalPage } from '../components/portal/PortalPage';
 import { moneySLE } from '../lib/money';
+import { useFeatureFlags } from '../hooks/useFeatureFlags';
 
 type Source = 'finance' | 'smart_sort';
 
@@ -34,6 +35,7 @@ function dueOf(inv: HubInvoice) {
 
 export function BillingPage({ onBack, bare = false }: { onBack?: () => void; bare?: boolean }) {
   const { user, profile } = useAuth();
+  const { wallet_enabled } = useFeatureFlags();
   const [rows, setRows] = useState<HubInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -113,13 +115,12 @@ export function BillingPage({ onBack, bare = false }: { onBack?: () => void; bar
   const payMonime = async (inv: HubInvoice) => {
     setBusyId(inv.id);
     try {
-      const started = await startMonimePayment(dueOf(inv), 'invoice', inv.id, inv.number, { nextPage: 'billing' });
-      if (started.redirected || started.hosted) return;
-      toast.info('Complete payment in Monime. This page updates when the bank confirms.');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not start mobile money checkout');
+      await startMonimePayment(dueOf(inv), 'invoice', inv.id, inv.number, { nextPage: 'billing', invoiceSource: inv.source });
+    } catch {
+      toast.info('We couldn’t confirm checkout opened. Check your Payments history before starting another payment.');
+    } finally {
+      setBusyId(null);
     }
-    setBusyId(null);
   };
 
   const download = async (inv: HubInvoice) => {
@@ -223,9 +224,9 @@ export function BillingPage({ onBack, bare = false }: { onBack?: () => void; bar
                     )}
                     {payable && (
                       <>
-                        <button type="button" disabled={busyId === inv.id} onClick={() => void payWallet(inv)} className="min-h-[44px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-60">
+                        {wallet_enabled && <button type="button" disabled={busyId === inv.id} onClick={() => void payWallet(inv)} className="min-h-[44px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-60">
                           <Wallet className="w-4 h-4" aria-hidden="true" /> Wallet
-                        </button>
+                        </button>}
                         <button type="button" disabled={busyId === inv.id} onClick={() => void payMonime(inv)} className="min-h-[44px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-60">
                           <Smartphone className="w-4 h-4" aria-hidden="true" /> Pay with Monime
                         </button>

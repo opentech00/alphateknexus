@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { Loader2, AlertTriangle, X, CheckCircle2, XCircle } from 'lucide-react';
@@ -23,8 +23,8 @@ import { ClientInboxPage } from './pages/ClientInboxPage';
 import { PaymentsHub } from './components/client/PaymentsHub';
 import { PaymentReturnPage } from './pages/PaymentReturnPage';
 import { TopNav } from './components/TopNav';
-import { parsePaymentReturnHref, parsePaymentReturnLocation, paymentReturnHref } from './lib/paymentReturn';
-import { PAYMENT_RETURN_EVENT, emitCheckoutClose } from './lib/checkoutBridge';
+import { parsePaymentReturnHref, parsePaymentReturnLocation, type PaymentReturnLink } from './lib/paymentReturn';
+import { CHECKOUT_OPEN_EVENT, PAYMENT_RETURN_EVENT, emitCheckoutClose, notifyOpenerOfCheckoutReturn, openPaymentReturnInPlace } from './lib/checkoutBridge';
 import { isClientPwaPage } from './lib/pwa';
 import { MobileShell } from './components/mobile/MobileShell';
 import { SplashScreen } from './components/mobile/SplashScreen';
@@ -165,6 +165,8 @@ function FieldPaidScreen({ cancelled }: { cancelled: boolean }) {
 function PortalContent() {
   const { user, isAdmin, loading, needs2FA, needsEmailVerification, needsPhoneVerification, pending2FAEmail, pending2FAPassword, clear2FA, refreshVerification, signOut, profile } = useAuth();
   const portal = usePortalSettings();
+  const [paymentReturn, setPaymentReturn] = useState(() => ({ link: parsePaymentReturnLocation(), revision: 0 }));
+  const acceptedReturn = useRef(paymentReturn.link);
   const [page, setPage] = useState(() => {
     if (parsePaymentReturnLocation()?.kind === 'payment-return') return 'payment-return';
     const fromQuery = new URLSearchParams(window.location.search).get('page');
@@ -229,34 +231,75 @@ function PortalContent() {
   }, [user]);
 
   useEffect(() => {
-    const onReturn = () => {
+    const accept = (link: PaymentReturnLink) => {
+      if (acceptedReturn.current?.ref === link.ref && acceptedReturn.current?.status === link.status) return;
+      acceptedReturn.current = link;
       emitCheckoutClose();
+      setPaymentReturn(previous => ({ link, revision: previous.revision + 1 }));
       setPage('payment-return');
     };
+    const onReturn = (event: Event) => {
+      const { ref, status } = (event as CustomEvent<Pick<PaymentReturnLink, 'ref' | 'status'>>).detail;
+      accept({ kind: 'payment-return', ref, status });
+    };
+    const onLocation = () => {
+      const link = parsePaymentReturnLocation();
+      if (link?.kind === 'payment-return') accept(link);
+      else {
+        acceptedReturn.current = null;
+        const fromQuery = new URLSearchParams(window.location.search).get('page');
+        setPage(previous => previous === 'payment-return' ? (isClientPwaPage(fromQuery) ? fromQuery : 'payments') : previous);
+      }
+    };
+    const onCheckoutOpen = () => { acceptedReturn.current = null; };
+    window.addEventListener(CHECKOUT_OPEN_EVENT, onCheckoutOpen);
     window.addEventListener(PAYMENT_RETURN_EVENT, onReturn);
-    return () => window.removeEventListener(PAYMENT_RETURN_EVENT, onReturn);
+    window.addEventListener('popstate', onLocation);
+    window.addEventListener('hashchange', onLocation);
+    return () => {
+      window.removeEventListener(CHECKOUT_OPEN_EVENT, onCheckoutOpen);
+      window.removeEventListener(PAYMENT_RETURN_EVENT, onReturn);
+      window.removeEventListener('popstate', onLocation);
+      window.removeEventListener('hashchange', onLocation);
+    };
   }, []);
+
+  useEffect(() => {
+    const link = paymentReturn.link;
+    if (page !== 'payment-return' || !link?.status) return;
+    // Let an existing checkout host verify in its own authenticated shell.
+    return notifyOpenerOfCheckoutReturn(link.ref, link.status);
+  }, [page, paymentReturn]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     let removed = false;
-    const pending = CapApp.addListener('appUrlOpen', ({ url }) => {
+    let warmReturn = false;
+    const handleUrl = (url: string) => {
+      if (removed) return false;
       const link = parsePaymentReturnHref(url);
-      if (!link || link.kind !== 'payment-return') return;
-      emitCheckoutClose();
-      window.history.replaceState({}, '', paymentReturnHref(link.ref, link.status));
-      setPage('payment-return');
+      if (link?.kind !== 'payment-return') return false;
+      openPaymentReturnInPlace(link);
+      return true;
+    };
+    const pending = CapApp.addListener('appUrlOpen', ({ url }) => {
+      if (handleUrl(url)) warmReturn = true;
     });
+    void CapApp.getLaunchUrl().then(launch => {
+      if (!warmReturn && launch?.url) handleUrl(launch.url);
+    }).catch(() => { /* no native launch link */ });
     return () => {
       removed = true;
-      void pending.then((handle) => {
-        if (!removed) return;
-        void handle.remove();
-      });
+      void pending.then(handle => handle.remove()).catch(() => { /* no native listener */ });
     };
   }, []);
 
   const isMobile = useCompactViewport();
+  const leavePaymentReturn = useCallback((next: string) => {
+    acceptedReturn.current = null;
+    window.history.replaceState({}, '', next === 'payments' ? '/?page=payments' : '/');
+    setPage(next);
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -291,18 +334,7 @@ function PortalContent() {
     return <FieldPaidScreen cancelled={fieldPaidStatus === 'cancel'} />;
   }
 
-  if (page === 'payment-return') {
-    return (
-      <PaymentReturnPage
-        onNavigate={(next) => {
-          window.history.replaceState({}, '', '/');
-          setPage(next);
-        }}
-      />
-    );
-  }
-
-  if (showSplash && isMobile) {
+  if (showSplash && isMobile && !loading && !user && page !== 'payment-return') {
     return (
       <SplashScreen
         onGetStarted={dismissSplash}
@@ -319,7 +351,7 @@ function PortalContent() {
     );
   }
 
-  if (portal.loaded && !portal.portal_enabled && !isAdmin) {
+  if (portal.loaded && !portal.portal_enabled && !isAdmin && page !== 'payment-return') {
     return (
       <PortalMaintenanceScreen
         companyName={portal.portal_company_name}
@@ -382,6 +414,17 @@ function PortalContent() {
     );
   }
 
+  if (page === 'payment-return') {
+    return (
+      <PaymentReturnPage
+        key={`${user.id}:${paymentReturn.revision}`}
+        reference={paymentReturn.link?.ref ?? ''}
+        userId={user.id}
+        onNavigate={leavePaymentReturn}
+      />
+    );
+  }
+
   const handleNavigate = (p: string) => {
     setPage(p);
   };
@@ -413,6 +456,7 @@ function PortalContent() {
     );
   }
 
+  const receiptId = page === 'payments' ? new URLSearchParams(window.location.search).get('receipt') ?? undefined : undefined;
   const mobilePayTab = isMobile && (page === 'billing' || page === 'quotes' || page === 'payments');
   if (!mobilePayTab && (page === 'billing' || page === 'quotes' || page === 'support' || page === 'payments')) {
     const body = page === 'billing'
@@ -422,7 +466,7 @@ function PortalContent() {
         : page === 'payments'
           ? (
             <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8">
-              <PaymentsHub showTitle onNavigate={handleNavigate} />
+              <PaymentsHub initialTab={receiptId ? 'receipts' : 'wallet'} initialReceiptId={receiptId} showTitle onNavigate={handleNavigate} />
             </div>
           )
           : <ClientInboxPage onBack={() => setPage('home')} />;
@@ -455,6 +499,7 @@ function PortalContent() {
       mobile={
         <MobileShell
           page={page}
+          initialReceiptId={receiptId}
           onNavigate={handleNavigate}
           onSelectService={handleSelectService}
           onRebook={handleRebook}

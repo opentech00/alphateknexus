@@ -510,12 +510,19 @@ interface MonimePayment {
   payment_id: string | null; paid_at: string | null; created_at: string;
   provider_id?: string | null; channel?: string | null; kind?: string | null;
   failure_code?: string | null; failure_reason?: string | null;
+  ledger_verified_at?: string | null; provider_completed_at?: string | null;
+  settlement_error?: string | null; attempt_no?: number | null;
   profile?: { full_name: string | null; email: string | null };
 }
 
 const PURPOSE_LABELS: Record<string, string> = {
   wallet_topup: 'Wallet Top-Up', invoice: 'Invoice Payment', subscription: 'Subscription', booking: 'Booking Payment',
 };
+
+function monimeFinanceStatus(payment: MonimePayment) {
+  if (payment.ledger_verified_at) return 'completed';
+  return payment.provider_completed_at || payment.status === 'completed' ? 'processing' : payment.status;
+}
 
 function MobileMoneyTab() {
   const { privacy, money } = useFinancePrivacy();
@@ -548,18 +555,18 @@ function MobileMoneyTab() {
   useEffect(() => { loadPayments(); }, [loadPayments]);
 
   const stats = useMemo(() => {
-    const completed = payments.filter(p => p.status === 'completed');
+    const completed = payments.filter(p => monimeFinanceStatus(p) === 'completed');
     const totalAmount = completed.reduce((s, p) => s + Number(p.amount_sle), 0);
-    const pending = payments.filter(p => p.status === 'pending').length;
+    const pending = payments.filter(p => ['pending', 'processing'].includes(monimeFinanceStatus(p))).length;
     const unmatched = payments.filter(p => p.status === 'pending' && Date.now() - new Date(p.created_at).getTime() > 15 * 60 * 1000).length;
-    const failed = payments.filter(p => p.status === 'failed' || p.status === 'cancelled').length;
+    const failed = payments.filter(p => ['failed', 'cancelled'].includes(monimeFinanceStatus(p))).length;
     return { total: payments.length, totalAmount, pending, unmatched, failed };
   }, [payments]);
 
   const filtered = payments.filter(p => {
     if (statusFilter === 'unmatched') {
       if (p.status !== 'pending' || Date.now() - new Date(p.created_at).getTime() <= 15 * 60 * 1000) return false;
-    } else if (statusFilter !== 'all' && p.status !== statusFilter) {
+    } else if (statusFilter !== 'all' && monimeFinanceStatus(p) !== statusFilter) {
       return false;
     }
     if (search) {
@@ -575,7 +582,7 @@ function MobileMoneyTab() {
     setVerifyingId(p.id);
     setVerifyMsg('');
     const { data, error } = await supabase.functions.invoke('verify-monime-payment', {
-      body: { reference: p.reference },
+      body: { reference: p.reference, exact: true },
     });
     if (error) {
       setVerifyMsg(error.message || 'Verify failed');
@@ -622,6 +629,7 @@ function MobileMoneyTab() {
             className="px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
             <option value="all">All Statuses</option>
             <option value="completed">Completed</option>
+            <option value="processing">Processing / ledger review</option>
             <option value="pending">Pending</option>
             <option value="unmatched">Unmatched pending (&gt;15 min)</option>
             <option value="failed">Failed</option>
@@ -630,7 +638,8 @@ function MobileMoneyTab() {
         </div>
         <button onClick={() => downloadCsv('monime-payments.csv', filtered.map(p => ({
           client: p.profile?.full_name || '', email: p.profile?.email || '', reference: p.reference,
-          purpose: p.purpose, amount_sle: p.amount_sle, status: p.status,
+          purpose: p.purpose, amount_sle: p.amount_sle, status: monimeFinanceStatus(p),
+          settlement_error: p.settlement_error || '', attempt: p.attempt_no ?? '',
           failure_code: p.failure_code || '', failure_reason: p.failure_reason || '', date: p.created_at,
         })))}
           className="flex items-center justify-center gap-2 px-4 py-2.5 bg-white border border-slate-200 text-slate-700 font-semibold rounded-xl hover:bg-slate-50 transition-colors text-sm whitespace-nowrap">
@@ -655,7 +664,8 @@ function MobileMoneyTab() {
       >
         {filtered.map(p => {
           const stalePending = p.status === 'pending' && Date.now() - new Date(p.created_at).getTime() > 15 * 60 * 1000;
-          const canVerify = p.status === 'pending' || p.status === 'failed' || p.status === 'cancelled';
+          const status = monimeFinanceStatus(p);
+          const canVerify = status !== 'completed';
           return (
           <tr key={p.id} className={`hover:bg-slate-50/50 transition-colors ${stalePending ? 'bg-amber-50/60' : ''}`}>
             <td className="px-5 py-3">
@@ -669,8 +679,8 @@ function MobileMoneyTab() {
               {(p.provider_id || p.channel) && (
                 <p className="text-[10px] text-slate-400 mt-0.5">{[p.channel, p.provider_id].filter(Boolean).join(' · ')}</p>
               )}
-              {(p.status === 'failed' || p.status === 'cancelled') && p.failure_reason && (
-                <p className="lg:hidden text-[10px] text-red-600 mt-1 line-clamp-2">{p.failure_reason}</p>
+              {(p.settlement_error || ((status === 'failed' || status === 'cancelled') && p.failure_reason)) && (
+                <p className="lg:hidden text-[10px] text-red-600 mt-1 line-clamp-2">{p.settlement_error?.replace(/_/g, ' ') || p.failure_reason}</p>
               )}
             </td>
             <td className="px-5 py-3 text-slate-600 capitalize">
@@ -678,9 +688,11 @@ function MobileMoneyTab() {
               {p.kind && p.kind !== 'full' && <span className="ml-1 text-[10px] font-semibold uppercase text-slate-400">{p.kind}</span>}
             </td>
             <td className="px-5 py-3 text-right font-bold text-slate-800">{money(Number(p.amount_sle))}</td>
-            <td className="px-5 py-3 text-center"><StatusBadge status={p.status} /></td>
+            <td className="px-5 py-3 text-center"><StatusBadge status={status} /></td>
             <td className="px-5 py-3 hidden lg:table-cell text-xs text-slate-500 max-w-[220px]">
-              {(p.status === 'failed' || p.status === 'cancelled') ? (
+              {p.settlement_error ? (
+                <p className="font-semibold text-amber-800">{p.settlement_error.replace(/_/g, ' ')}</p>
+              ) : (status === 'failed' || status === 'cancelled') ? (
                 <>
                   {p.failure_code && (
                     <p className="font-semibold uppercase tracking-wide text-[10px] text-red-600 mb-0.5">

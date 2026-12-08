@@ -599,7 +599,7 @@ export function BookingsManagementPage() {
                           submittedAt={booking.created_at}
                         />
                       ) : activeTab === 'messages' ? (
-                        <MessageThread bookingId={booking.id} />
+                        <MessageThread bookingId={booking.id} canOpenTicket />
                       ) : (
                         <DocumentUpload bookingId={booking.id} serviceSlug={booking.services?.slug} />
                       )}

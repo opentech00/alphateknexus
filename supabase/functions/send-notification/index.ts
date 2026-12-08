@@ -545,7 +545,8 @@ Deno.serve(async (req: Request) => {
               : row.event_type.startsWith("message") ? "message"
               : row.event_type.startsWith("job") || row.event_type.startsWith("field") ? "field_dispatch"
               : row.event_type.startsWith("hr") || row.event_type.startsWith("employee") ? "hr_update"
-              : row.event_type.startsWith("payment") || row.event_type.startsWith("wallet") ? "payment"
+              : row.event_type.startsWith("payment") || row.event_type.startsWith("wallet") || row.event_type.startsWith("invoice") || row.event_type.startsWith("withdrawal") ? "payment"
+              : row.event_type.startsWith("support") ? "support"
               : row.event_type.startsWith("incident") ? "incident"
               : row.event_type.startsWith("review") ? "review_prompt"
               : row.event_type.startsWith("subscription") || row.event_type.startsWith("smart_sort") ? "subscription"
@@ -565,8 +566,9 @@ Deno.serve(async (req: Request) => {
           inAppSkipped = true;
         }
 
-        // ── Email notification ──
-        if (categoryEnabled && userPrefs.email_enabled !== false && channelOn("channels_email")) {
+        // Messages, attendance, jobs, HR, and payments email unless the person has turned all email off.
+        const operationalEmail = /^(new_message|client_message|staff_reply|admin_reply|clock_in_|job_assignment|booking_|field_job_|hr_|payment_|invoice_|withdrawal_|support_|dispatch_)/.test(row.event_type);
+        if (userPrefs.email_enabled !== false && (operationalEmail || (categoryEnabled && channelOn("channels_email")))) {
           const { data: userData } = await supabase.auth.admin.getUserById(row.user_id);
           const recipientEmail = userData?.user?.email;
 

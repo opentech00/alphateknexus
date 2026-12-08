@@ -403,17 +403,15 @@ export function SmartSortSubscriptionsPage({ onNavigate }: SmartSortSubscription
     const balance = invoice.amount_sle - invoice.amount_paid_sle;
     setPayingInvoice(invoice.id);
     try {
-      const result = await startMonimePayment(
+      await startMonimePayment(
         balance,
         'invoice',
         invoice.id,
         invoice.invoice_number,
-        { nextPage: 'smart-sort-subs' },
+        { nextPage: 'smart-sort-subs', invoiceSource: 'smart_sort' },
       );
-      if (result.redirected || result.hosted) return;
-      toast.info('Complete payment in Monime. This page updates when the bank confirms.');
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : 'Failed to start payment.');
+    } catch {
+      toast.info('We couldn’t confirm checkout opened. Check your Payments history before starting another payment.');
     } finally {
       setPayingInvoice(null);
     }

@@ -45,3 +45,7 @@ export function paymentReturnHref(ref: string, status?: string) {
   if (status) q.set('status', status);
   return `/payment-return?${q.toString()}`;
 }
+
+export function receiptHref(receiptId: string) {
+  return `/?${new URLSearchParams({ page: 'payments', receipt: receiptId })}`;
+}

@@ -1,6 +1,6 @@
 # Email delivery
 
-Signup codes, receipts, invoices, campaigns, and other mail go through **Admin → Settings → Messaging**.
+Signup codes, new messages, clock-in reminders, job assignments, receipts, invoices, withdrawals, support replies, booking reminders, campaigns, and other mail go through **Admin → Settings → Messaging**.
 
 Recommended providers:
 

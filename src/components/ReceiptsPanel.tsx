@@ -59,7 +59,7 @@ function formatDateShort(iso: string) {
   });
 }
 
-export function ReceiptsPanel() {
+export function ReceiptsPanel({ initialReceiptId }: { initialReceiptId?: string } = {}) {
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -68,6 +68,7 @@ export function ReceiptsPanel() {
   const [dateTo, setDateTo] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<Receipt | null>(null);
+  const [receiptLinkStatus, setReceiptLinkStatus] = useState<'loading' | 'unavailable' | null>(initialReceiptId ? 'loading' : null);
   const [deleteConfirm, setDeleteConfirm] = useState<Receipt | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [resending, setResending] = useState(false);
@@ -94,6 +95,21 @@ export function ReceiptsPanel() {
   }, []);
 
   useEffect(() => { loadReceipts(); }, [loadReceipts]);
+
+  useEffect(() => {
+    if (!initialReceiptId) return;
+    let active = true;
+    const loadLinkedReceipt = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      const { data } = user ? await supabase.from('payment_receipts').select('*')
+        .eq('user_id', user.id).eq('id', initialReceiptId).maybeSingle() : { data: null };
+      if (!active) return;
+      setSelectedReceipt(data as Receipt | null);
+      setReceiptLinkStatus(data ? null : 'unavailable');
+    };
+    void loadLinkedReceipt();
+    return () => { active = false; };
+  }, [initialReceiptId]);
 
   const filtered = useMemo(() => {
     let result = receipts;
@@ -286,11 +302,13 @@ export function ReceiptsPanel() {
             {sharing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
             <span className="text-xs">Share</span>
           </button>
-          <button onClick={() => setDeleteConfirm(r)}
-            className="flex flex-col items-center gap-1 py-3 bg-red-50 text-red-600 font-semibold rounded-xl active:scale-[0.98] transition-transform hover:bg-red-100">
-            <Trash2 className="w-4 h-4" />
-            <span className="text-xs">Delete</span>
-          </button>
+          {r.payment_method !== 'monime' && (
+            <button onClick={() => setDeleteConfirm(r)}
+              className="flex flex-col items-center gap-1 py-3 bg-red-50 text-red-600 font-semibold rounded-xl active:scale-[0.98] transition-transform hover:bg-red-100">
+              <Trash2 className="w-4 h-4" />
+              <span className="text-xs">Delete</span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -327,6 +345,8 @@ export function ReceiptsPanel() {
   // ── List View ──
   return (
     <div className="space-y-4">
+      {receiptLinkStatus === 'loading' && <p role="status" className="text-sm text-slate-600">Opening receipt…</p>}
+      {receiptLinkStatus === 'unavailable' && <p role="alert" className="text-sm text-slate-700">This receipt is not available for your account.</p>}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, MessageSquare, Send, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { markBookingMessagesRead, openSupportTicketFromBooking, uploadBookingImage } from '../../lib/bookingThread';
 import { useAuth } from '../contexts/EmployeeAuthContext';
 import { Portal } from '../../lib/portal';
 
@@ -10,6 +11,8 @@ interface ChatMessage {
   sender_name: string;
   content: string | null;
   created_at: string;
+  attachment_url?: string | null;
+  attachment_name?: string | null;
 }
 
 interface Props {
@@ -26,18 +29,29 @@ export function EmployeeBookingChat({ bookingId, clientName, onClose }: Props) {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [seenIds, setSeenIds] = useState<Set<string>>(new Set());
   const endRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     const { data, error: err } = await supabase
       .from('messages')
-      .select('id, sender_id, sender_name, content, created_at')
+      .select('id, sender_id, sender_name, content, created_at, attachment_url, attachment_name')
       .eq('booking_id', bookingId)
       .order('created_at', { ascending: true });
     if (err) setError('Could not load messages.');
-    else setMessages((data as ChatMessage[]) || []);
+    else {
+      const rows = (data as ChatMessage[]) || [];
+      setMessages(rows);
+      await markBookingMessagesRead(bookingId);
+      const ownIds = rows.filter((row) => row.sender_id === user?.id).map((row) => row.id);
+      if (ownIds.length) {
+        const { data: reads } = await supabase.from('message_reads').select('message_id').in('message_id', ownIds);
+        setSeenIds(new Set((reads || []).map((row: { message_id: string }) => row.message_id)));
+      }
+    }
     setLoading(false);
-  }, [bookingId]);
+  }, [bookingId, user?.id]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -59,30 +73,29 @@ export function EmployeeBookingChat({ bookingId, clientName, onClose }: Props) {
     return () => { supabase.removeChannel(channel); };
   }, [bookingId]);
 
-  const send = async () => {
-    if (!canSend || !user || !text.trim() || sending) return;
+  const send = async (file?: File) => {
+    if (!canSend || !user || sending) return;
+    if (!text.trim() && !file) return;
     setSending(true);
     setError('');
-    const content = text.trim();
-    const { error: err } = await supabase.from('messages').insert({
-      booking_id: bookingId,
-      sender_id: user.id,
-      sender_name: employee?.full_name || user.email || 'Staff',
-      content,
-      is_admin: false,
-      category: 'booking',
-      priority: 'normal',
-    });
-    if (err) {
-      setError(err.message);
-    } else {
-      setText('');
-      await supabase.rpc('notify_booking_party', {
-        p_booking_id: bookingId,
-        p_title: 'New message from AlphaTek',
-        p_body: content.slice(0, 160),
-        p_type: 'message',
+    try {
+      const image = file ? await uploadBookingImage(user.id, bookingId, file) : null;
+      const content = text.trim() || null;
+      const { error: err } = await supabase.from('messages').insert({
+        booking_id: bookingId,
+        sender_id: user.id,
+        sender_name: employee?.full_name || user.email || 'Staff',
+        content,
+        is_admin: false,
+        attachment_url: image?.url || null,
+        attachment_name: image?.name || null,
+        category: 'booking',
+        priority: 'normal',
       });
+      if (err) throw new Error(err.message);
+      setText('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send the message.');
     }
     setSending(false);
   };
@@ -102,6 +115,16 @@ export function EmployeeBookingChat({ bookingId, clientName, onClose }: Props) {
               <div>
                 <p className="text-sm font-semibold text-slate-900">Client messages</p>
                 <p className="text-xs text-slate-400">{clientName || `Booking ${bookingId.slice(0, 8)}`}</p>
+                {canSend && (
+                  <button type="button" className="text-[11px] font-semibold text-emerald-700"
+                    onClick={() => {
+                      const subject = window.prompt('Ticket subject', 'Booking conversation');
+                      if (!subject) return;
+                      void openSupportTicketFromBooking(bookingId, subject)
+                        .then(() => setNotice('Support ticket opened for the client.'))
+                        .catch((err: Error) => setError(err.message));
+                    }}>Turn into a support ticket</button>
+                )}
               </div>
             </div>
             <button type="button" onClick={onClose} className="p-2 rounded-lg hover:bg-slate-100 text-slate-500">
@@ -116,13 +139,16 @@ export function EmployeeBookingChat({ bookingId, clientName, onClose }: Props) {
               <p className="text-sm text-slate-400 text-center py-10">No messages yet. Send the first update.</p>
             ) : messages.map((m) => {
               const own = m.sender_id === user?.id;
+              const seen = own && seenIds.has(m.id);
               return (
                 <div key={m.id} className={`flex ${own ? 'justify-end' : 'justify-start'}`}>
                   <div className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-sm ${own ? 'bg-emerald-600 text-white' : 'bg-white border border-slate-200 text-slate-800'}`}>
                     {!own && <p className="text-[10px] font-semibold opacity-70 mb-0.5">{m.sender_name}</p>}
-                    <p className="whitespace-pre-wrap break-words">{m.content}</p>
+                    {m.attachment_name && <p className="text-xs font-semibold">{m.attachment_name}</p>}
+                    {m.content && <p className="whitespace-pre-wrap break-words">{m.content}</p>}
                     <p className={`text-[10px] mt-1 ${own ? 'text-emerald-100' : 'text-slate-400'}`}>
                       {new Date(m.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                      {seen ? ' · Seen' : ''}
                     </p>
                   </div>
                 </div>
@@ -131,6 +157,7 @@ export function EmployeeBookingChat({ bookingId, clientName, onClose }: Props) {
             <div ref={endRef} />
           </div>
 
+          {notice && <p className="px-4 py-2 text-xs text-emerald-800 bg-emerald-50">{notice}</p>}
           {error && <p className="px-4 py-2 text-xs text-red-600 bg-red-50 border-t border-red-100">{error}</p>}
 
           {canSend ? (
@@ -138,6 +165,11 @@ export function EmployeeBookingChat({ bookingId, clientName, onClose }: Props) {
               className="p-3 border-t border-slate-100 flex gap-2"
               onSubmit={(e) => { e.preventDefault(); void send(); }}
             >
+              <label className="min-w-[44px] min-h-[44px] border border-slate-200 rounded-xl flex items-center justify-center text-xs font-semibold text-slate-600">
+                Photo
+                <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only"
+                  onChange={(e) => { const file = e.target.files?.[0]; if (file) void send(file); e.target.value = ''; }} />
+              </label>
               <input
                 value={text}
                 onChange={(e) => setText(e.target.value)}

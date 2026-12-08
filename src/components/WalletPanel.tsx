@@ -2,14 +2,13 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import {
   Wallet, Plus, ArrowDownCircle, ArrowUpCircle, Loader2, X,
   CreditCard, Receipt, History, TrendingUp, Smartphone,
-  Trash2, AlertTriangle, XCircle, CheckCircle2, ExternalLink,
-  ShoppingBag, RefreshCw, Banknote, Landmark, Clock, ShieldCheck, KeyRound,
+  Trash2, AlertTriangle, XCircle, CheckCircle2,
+  RefreshCw, Banknote, Landmark, Clock, ShieldCheck, KeyRound,
   Search, Download, Filter, Calendar, Settings, Bell, MessageSquare, Zap,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { startMonimePayment, pollPaymentStatus } from '../lib/monime';
-import { copyForPollResult, describePaymentFailure } from '../lib/paymentFailure';
-import { PaymentFailedPanel } from './checkout/PaymentOutcome';
+import { startMonimePayment } from '../lib/monime';
+import { describePaymentFailure } from '../lib/paymentFailure';
 import { ReceiptModal } from './ReceiptModal';
 import { WalletSettings } from './WalletSettings';
 import { DisputeModal } from './DisputeModal';
@@ -32,7 +31,7 @@ interface Transaction {
   failure_code?: string | null;
 }
 
-type PaymentState = 'idle' | 'form' | 'opening' | 'waiting' | 'success' | 'failed' | 'cash_pending';
+type PaymentState = 'idle' | 'form' | 'opening' | 'cash_pending';
 type TopupMethod = 'monime' | 'cash';
 
 const TYPE_META: Record<string, { label: string; icon: typeof ArrowDownCircle; color: string; bg: string }> = {
@@ -129,11 +128,7 @@ function TransactionRow({ t, onReceipt, onDispute }: { t: Transaction; onReceipt
   );
 }
 
-interface WalletPanelProps {
-  onChooseService?: () => void;
-}
-
-export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
+export function WalletPanel() {
   const { currency, setCurrency, format } = useDisplayCurrency();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -147,24 +142,16 @@ export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
   const [topupMethod, setTopupMethod] = useState<TopupMethod>('monime');
   const [amount, setAmount] = useState('');
   const [error, setError] = useState('');
-  const [payReference, setPayReference] = useState('');
-  const [pollAttempt, setPollAttempt] = useState(0);
-  const [failReason, setFailReason] = useState('');
-  const [failCode, setFailCode] = useState<string | null>(null);
-  const [successProgress, setSuccessProgress] = useState(0);
-  const [animDone, setAnimDone] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
   const [receiptRef, setReceiptRef] = useState('');
-  const [retrying, setRetrying] = useState(false);
+  const topupSubmitting = useRef(false);
   const [balancePulse, setBalancePulse] = useState(false);
   const prevBalanceRef = useRef(0);
-  const popupRef = useRef<Window | null>(null);
   const [txSearch, setTxSearch] = useState('');
   const [txTypeFilter, setTxTypeFilter] = useState<string>('all');
   const [txDateFrom, setTxDateFrom] = useState('');
   const [txDateTo, setTxDateTo] = useState('');
   const [showFilters, setShowFilters] = useState(false);
-  const pollCancelledRef = useRef(false);
   const [showSettings, setShowSettings] = useState(false);
   const [disputeTransaction, setDisputeTransaction] = useState<Transaction | null>(null);
   const [walletPrefs, setWalletPrefs] = useState<{ low_balance_threshold: number; auto_topup_enabled: boolean; auto_topup_amount: number; monthly_budget: number; auto_topup_method_id?: string | null } | null>(null);
@@ -186,7 +173,7 @@ export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
         .select('id, amount_sle, status, failure_code, failure_reason, reference, created_at')
         .eq('user_id', user.id)
         .eq('purpose', 'wallet_topup')
-        .in('status', ['failed', 'cancelled'])
+        .in('status', ['pending', 'processing', 'failed', 'cancelled', 'expired'])
         .order('created_at', { ascending: false })
         .limit(30),
     ]);
@@ -195,7 +182,7 @@ export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
     } else {
       const walletRows = (data as Transaction[]) || [];
       const seen = new Set(walletRows.map(t => t.reference).filter(Boolean));
-      const failedRows: Transaction[] = ((failedRes.data || []) as {
+      const attemptRows: Transaction[] = ((failedRes.data || []) as {
         id: string; amount_sle: number; status: string; failure_code: string | null;
         failure_reason: string | null; reference: string; created_at: string;
       }[])
@@ -205,7 +192,7 @@ export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
           type: 'topup',
           amount_sle: Number(p.amount_sle),
           balance_after: null,
-          description: p.failure_reason || (p.status === 'cancelled' ? 'Checkout cancelled' : 'Monime payment failed'),
+          description: p.failure_reason || 'Monime top-up',
           method: 'monime',
           reference: p.reference,
           status: p.status,
@@ -214,7 +201,7 @@ export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
           failure_code: p.failure_code,
         }));
       setTransactions(
-        [...walletRows, ...failedRows].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)),
+        [...walletRows, ...attemptRows].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)),
       );
     }
     setLoading(false);
@@ -360,35 +347,8 @@ export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
     .filter(t => t.type === 'payment' && t.status === 'completed')
     .reduce((sum, t) => sum + Math.abs(Number(t.amount_sle)), 0);
 
-  useEffect(() => {
-    if (payState !== 'success') return;
-    setAnimDone(false);
-    const start = Date.now();
-    const duration = 3000;
-    let frame: number;
-    const animate = () => {
-      const pct = Math.min((Date.now() - start) / duration, 1);
-      setSuccessProgress(pct);
-      if (pct < 1) {
-        frame = requestAnimationFrame(animate);
-      } else {
-        setAnimDone(true);
-      }
-    };
-    frame = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(frame);
-  }, [payState]);
-
-  useEffect(() => {
-    return () => {
-      pollCancelledRef.current = true;
-      if (popupRef.current && !popupRef.current.closed) {
-        popupRef.current.close();
-      }
-    };
-  }, []);
-
   const handleStartPayment = async (overrideAmount?: number, method: TopupMethod = topupMethod) => {
+    if (topupSubmitting.current) return;
     setError('');
     const amt = overrideAmount ?? parseFloat(amount);
     if (!amt || amt <= 0) { setError('Enter a valid amount'); return; }
@@ -397,117 +357,40 @@ export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
     if (overrideAmount != null) setAmount(String(overrideAmount));
     setTopupMethod(method);
 
-    if (method === 'cash') {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) { setError('Please sign in to request a cash top-up.'); return; }
-      const { error: payErr } = await supabase.from('payments').insert({
-        user_id: user.id,
-        payable_type: 'wallet_topup',
-        amount_sle: amt,
-        method: 'cash',
-        status: 'pending',
-      });
-      if (payErr) { setError(payErr.message); return; }
-      setPayReference('');
-      setPayState('cash_pending');
-      return;
-    }
-
+    topupSubmitting.current = true;
     setPayState('opening');
     try {
-      const result = await startMonimePayment(amt, 'wallet_topup', undefined, undefined, { nextPage: 'payments' });
-      setPayReference(result.reference);
-      if (result.redirected || result.hosted) {
-        setPayState('idle');
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Please sign in to top up your wallet.');
+      if (method === 'cash') {
+        const { error: payErr } = await supabase.from('payments').insert({
+          user_id: user.id,
+          payable_type: 'wallet_topup',
+          amount_sle: amt,
+          method: 'cash',
+          status: 'pending',
+        });
+        if (payErr) throw payErr;
+        setPayState('cash_pending');
         return;
       }
-
-      setPayState('waiting');
-      setPollAttempt(0);
-      pollCancelledRef.current = false;
-
-      const pollResult = await pollPaymentStatus(
-        result.reference,
-        (_status, attempt) => setPollAttempt(attempt),
-      );
-
-      if (pollCancelledRef.current) return;
-
-      if (pollResult.status === 'completed') {
-        setPayState('success');
-        await loadTransactions();
-        setTimeout(() => loadTransactions(), 3000);
-      } else {
-        const copy = copyForPollResult(pollResult);
-        setFailCode(copy.code);
-        setFailReason(copy.body);
-        setPayState('failed');
-      }
-    } catch (err: any) {
-      setFailCode('unknown');
-      setFailReason(err.message || 'Failed to initiate payment. Please try again.');
-      setPayState('failed');
-    }
-  };
-
-  const handleCheckAgain = async () => {
-    if (!payReference) return;
-    setRetrying(true);
-    setPayState('waiting');
-    setPollAttempt(0);
-    pollCancelledRef.current = false;
-
-    try {
-      const pollResult = await pollPaymentStatus(
-        payReference,
-        (_status, attempt) => setPollAttempt(attempt),
-      );
-
-      if (pollCancelledRef.current) return;
-
-      if (pollResult.status === 'completed') {
-        setPayState('success');
-        await loadTransactions();
-        setTimeout(() => loadTransactions(), 3000);
-      } else {
-        const copy = copyForPollResult(pollResult);
-        setFailCode(copy.code);
-        setFailReason(copy.body);
-        setPayState('failed');
-      }
-    } catch (err: any) {
-      if (pollCancelledRef.current) return;
-      setFailCode('unknown');
-      setFailReason(err.message || 'Could not confirm payment.');
-      setPayState('failed');
-    } finally {
-      setRetrying(false);
-    }
-  };
-
-  const handleRetryPayment = async () => {
-    const amt = parseFloat(amount);
-    if (!amt || amt <= 0) {
+      await startMonimePayment(amt, 'wallet_topup', undefined, undefined, { walletUserId: user.id });
+      setPayState('idle');
+    } catch (err: unknown) {
+      setError(method === 'cash'
+        ? (err as { message?: string })?.message || 'Could not request a cash top-up.'
+        : 'We couldn’t confirm checkout opened. Submit the same amount to continue this top-up, or check Payments history.');
       setPayState('form');
-      return;
+    } finally {
+      topupSubmitting.current = false;
     }
-    await handleStartPayment(amt, 'monime');
   };
 
   const handleClosePayment = () => {
-    pollCancelledRef.current = true;
-    if (popupRef.current && !popupRef.current.closed) {
-      popupRef.current.close();
-    }
     setPayState('idle');
     setTopupMethod('monime');
     setAmount('');
     setError('');
-    setPayReference('');
-    setFailReason('');
-    setFailCode(null);
-    setSuccessProgress(0);
-    setAnimDone(false);
     setShowReceipt(false);
     setReceiptRef('');
   };
@@ -530,9 +413,6 @@ export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
     setShowDeleteConfirm(false);
     await loadTransactions();
   };
-
-  const circumference = 2 * Math.PI * 52;
-  const strokeDash = circumference * successProgress;
 
   return (
     <div className="space-y-5">
@@ -958,158 +838,6 @@ export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
               </div>
             )}
 
-            {/* Waiting / Polling State */}
-            {payState === 'waiting' && (
-              <div className="p-10 text-center">
-                <div className="relative w-24 h-24 mx-auto mb-6">
-                  <div className="absolute inset-0 rounded-full border-4 border-slate-100" />
-                  <div className="absolute inset-0 rounded-full border-4 border-t-emerald-500 animate-spin" />
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <ExternalLink className="w-7 h-7 text-emerald-500" />
-                  </div>
-                </div>
-                <h2 className="text-xl font-bold text-slate-900 mb-2">
-                  {retrying ? 'Retrying Verification...' : 'Waiting for Payment'}
-                </h2>
-                <p className="text-sm text-slate-500 leading-relaxed mb-4">
-                  Complete payment in Monime. This page updates when the bank confirms.
-                </p>
-                <div className="flex items-center justify-center gap-2 mb-4">
-                  <Loader2 className="w-4 h-4 text-emerald-500 animate-spin" />
-                  <span className="text-xs text-slate-400">
-                    Checking... (attempt {pollAttempt})
-                  </span>
-                </div>
-                <div className="bg-amber-50 border border-amber-100 rounded-xl p-3 mb-6">
-                  <p className="text-xs text-amber-700">
-                    Keep this page open while paying on this device. If checkout opened in another window, return here after you finish.
-                  </p>
-                </div>
-                <button
-                  onClick={handleClosePayment}
-                  className="text-sm text-slate-500 font-medium hover:text-slate-700"
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
-
-            {/* Success State with 3s Animation */}
-            {payState === 'success' && (
-              <div className="p-10 text-center">
-                <div className="flex items-center justify-between mb-4">
-                  <button onClick={handleClosePayment} className="p-2 rounded-xl hover:bg-slate-100 transition-colors">
-                    <X className="w-5 h-5 text-slate-400" />
-                  </button>
-                </div>
-                <div className="relative w-28 h-28 mx-auto mb-6">
-                  <svg className="w-28 h-28 -rotate-90" viewBox="0 0 112 112">
-                    <circle cx="56" cy="56" r="52" fill="none" stroke="#e2e8f0" strokeWidth="4" />
-                    <circle
-                      cx="56" cy="56" r="52" fill="none"
-                      stroke="#10b981" strokeWidth="4" strokeLinecap="round"
-                      strokeDasharray={`${strokeDash} ${circumference}`}
-                      className="transition-all duration-75"
-                    />
-                  </svg>
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <div className={`transition-all duration-700 ease-out ${
-                      successProgress > 0.25 ? 'scale-100 opacity-100' : 'scale-0 opacity-0'
-                    }`}>
-                      <div className="w-14 h-14 bg-emerald-50 rounded-full flex items-center justify-center">
-                        <CheckCircle2 className="w-8 h-8 text-emerald-500" />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <h1 className={`text-2xl font-bold text-slate-900 mb-2 transition-all duration-500 ${
-                  successProgress > 0.4 ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
-                }`}>
-                  Payment Successful!
-                </h1>
-                <p className={`text-sm text-slate-500 transition-all duration-500 ${
-                  successProgress > 0.5 ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
-                }`}>
-                  Your wallet has been credited successfully.
-                </p>
-
-                {payReference && (
-                  <div className={`mt-4 transition-all duration-500 ${
-                    successProgress > 0.6 ? 'opacity-100' : 'opacity-0'
-                  }`}>
-                    <div className="bg-emerald-50 border border-emerald-100 rounded-xl py-2.5 px-4 inline-block">
-                      <p className="text-xs text-emerald-700">Ref: <span className="font-mono font-semibold">{payReference}</span></p>
-                    </div>
-                  </div>
-                )}
-
-                <div className="mt-6 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-emerald-400 to-teal-500 rounded-full transition-all duration-75"
-                    style={{ width: `${successProgress * 100}%` }}
-                  />
-                </div>
-
-                {animDone && (
-                  <div className="mt-8 space-y-3 animate-fadeIn">
-                    <button
-                      onClick={() => setShowReceipt(true)}
-                      className="w-full py-3.5 bg-slate-900 text-white font-semibold rounded-xl hover:bg-slate-800 transition-all flex items-center justify-center gap-2 active:scale-[0.98]"
-                    >
-                      <Receipt className="w-5 h-5" /> View Receipt
-                    </button>
-                    <button
-                      onClick={() => { handleClosePayment(); loadTransactions(); }}
-                      className="w-full py-3.5 bg-emerald-600 text-white font-semibold rounded-xl hover:bg-emerald-700 transition-all flex items-center justify-center gap-2 active:scale-[0.98] shadow-lg shadow-emerald-600/20"
-                    >
-                      <Wallet className="w-5 h-5" /> View Wallet Balance
-                    </button>
-                    {onChooseService && (
-                      <button
-                        onClick={() => { handleClosePayment(); onChooseService(); }}
-                        className="w-full py-3.5 bg-slate-100 text-slate-700 font-semibold rounded-xl hover:bg-slate-200 transition-all flex items-center justify-center gap-2 active:scale-[0.98]"
-                      >
-                        <ShoppingBag className="w-5 h-5" /> Choose a Service
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Failed State with Retry */}
-            {payState === 'failed' && (
-              <div className="relative">
-                <button
-                  onClick={handleClosePayment}
-                  className="absolute top-4 right-4 z-10 p-2 rounded-xl hover:bg-slate-100 transition-colors"
-                  aria-label="Close"
-                >
-                  <X className="w-5 h-5 text-slate-400" />
-                </button>
-                <PaymentFailedPanel
-                  code={failCode}
-                  reason={failReason}
-                  reference={payReference}
-                  retrying={retrying}
-                  onRetry={() => { void handleRetryPayment(); }}
-                  onCheckAgain={payReference ? () => { void handleCheckAgain(); } : undefined}
-                  onCancel={handleClosePayment}
-                  retryLabel="Pay again"
-                  cancelLabel="Cancel"
-                />
-                <div className="px-6 pb-6 -mt-2">
-                  <button
-                    onClick={() => { handleClosePayment(); loadTransactions(); }}
-                    className="w-full py-3 text-sm font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center justify-center gap-2"
-                  >
-                    <Wallet className="w-4 h-4" /> View wallet
-                  </button>
-                </div>
-              </div>
-            )}
-
             {/* Cash Pending State */}
             {payState === 'cash_pending' && (
               <div className="p-10 text-center">
@@ -1140,9 +868,9 @@ export function WalletPanel({ onChooseService }: WalletPanelProps = {}) {
         </Portal>
       )}
 
-      {showReceipt && (receiptRef || payReference) && (
+      {showReceipt && receiptRef && (
         <ReceiptModal
-          paymentReference={receiptRef || payReference}
+          paymentReference={receiptRef}
           onClose={() => { setShowReceipt(false); setReceiptRef(''); }}
           onViewBookings={() => { handleClosePayment(); setShowReceipt(false); setReceiptRef(''); }}
         />

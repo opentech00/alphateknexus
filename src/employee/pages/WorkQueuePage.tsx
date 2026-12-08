@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/EmployeeAuthContext';
 import { fmtDate } from '../types';
 import { EmployeeBookingChat } from '../components/EmployeeBookingChat';
+import { unreadMessageCount } from '../../lib/bookingThread';
 import { ServiceRequestExportMenu } from '../../components/ServiceRequestExportMenu';
 import { bookingToExportRow } from '../../lib/exportServiceRequests';
 import { isInternalDepartmentSlug } from '../../lib/capabilities';
@@ -90,12 +91,14 @@ export function WorkInboxPage({
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
+  const [unreadMessages, setUnreadMessages] = useState(0);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [priceById, setPriceById] = useState<Record<string, string>>({});
   const [depositById, setDepositById] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [chatBooking, setChatBooking] = useState<QueueBooking | null>(null);
+  useEffect(() => { void unreadMessageCount().then(setUnreadMessages); }, [chatBooking]);
   const [day, setDay] = useState(() => new Date().toISOString().slice(0, 10));
 
   useEffect(() => {
@@ -454,7 +457,7 @@ export function WorkInboxPage({
                     onClick={() => setChatBooking(b)}
                     className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                   >
-                    <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" /> Message
+                    <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" /> Message{unreadMessages > 0 ? ` (${unreadMessages})` : ''}
                   </button>
                 )}
               </article>
@@ -506,6 +509,7 @@ export function WorkInboxPage({
               <Actions
                 canApprove={canApprove}
                 canMessage={canMessage}
+                unread={unreadMessages}
                 busy={busyId === b.id}
                 onApprove={() => void review(b, 'approved')}
                 onReject={() => void review(b, 'cancelled')}
@@ -615,8 +619,8 @@ function Header({ booking }: { booking: QueueBooking }) {
   );
 }
 
-function Actions({ canApprove, canMessage, busy, onApprove, onReject, onChat }: {
-  canApprove: boolean; canMessage: boolean; busy: boolean;
+function Actions({ canApprove, canMessage, busy, unread = 0, onApprove, onReject, onChat }: {
+  canApprove: boolean; canMessage: boolean; busy: boolean; unread?: number;
   onApprove: () => void; onReject: () => void; onChat: () => void;
 }) {
   return (
@@ -633,7 +637,7 @@ function Actions({ canApprove, canMessage, busy, onApprove, onReject, onChat }: 
       )}
       {canMessage && (
         <button type="button" onClick={onChat} className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
-          <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" /> Message
+          <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" /> Message{unread > 0 ? ` (${unread})` : ''}
         </button>
       )}
     </div>

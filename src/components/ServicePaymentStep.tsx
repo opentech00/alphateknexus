@@ -6,8 +6,7 @@ import {
   AlertTriangle, Plus, ImagePlus,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { startMonimePayment, pollPaymentStatus } from '../lib/monime';
-import { copyForPollResult } from '../lib/paymentFailure';
+import { startMonimePayment } from '../lib/monime';
 import { PaymentFailedScreen as SharedPaymentFailedScreen } from './checkout/PaymentOutcome';
 import { useFeatureFlags } from '../hooks/useFeatureFlags';
 import { AmountFigure, ChannelPills, le, PayOption, SecureNote, StatusOrb } from './checkout/CheckoutUi';
@@ -37,6 +36,7 @@ export function ServicePaymentStep({
   const monimeAmount = selected === 'monime' && canPayDeposit && payMode === 'deposit' ? depositAmount! : amount;
   const { wallet_enabled } = useFeatureFlags();
   const [paying, setPaying] = useState(false);
+  const [monimeStartUncertain, setMonimeStartUncertain] = useState(false);
   const [bankFile, setBankFile] = useState<File | null>(null);
   const [bankPreview, setBankPreview] = useState<string | null>(null);
   const [bankFileError, setBankFileError] = useState('');
@@ -85,6 +85,23 @@ export function ServicePaymentStep({
 
   const handlePay = async () => {
     setPaying(true);
+    if (selected === 'monime') {
+      setMonimeStartUncertain(false);
+      try {
+        await startMonimePayment(
+          monimeAmount,
+          'booking',
+          bookingId,
+          `BK-${bookingId.slice(0, 8)}`,
+          { nextPage, mode: canPayDeposit ? payMode : 'full' },
+        );
+      } catch {
+        setMonimeStartUncertain(true);
+      } finally {
+        setPaying(false);
+      }
+      return;
+    }
 
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
@@ -209,33 +226,7 @@ export function ServicePaymentStep({
       return;
     }
 
-    try {
-      const result = await startMonimePayment(
-        monimeAmount,
-        'booking',
-        bookingId,
-        `BK-${bookingId.slice(0, 8)}`,
-        { nextPage, mode: canPayDeposit ? payMode : 'full' },
-      );
-      if (result.redirected || result.hosted) {
-        setPaying(false);
-        return;
-      }
-
-      const pollResult = await pollPaymentStatus(result.reference);
-      if (pollResult.status !== 'completed') {
-        const copy = copyForPollResult(pollResult);
-        onFail(copy.body, copy.code);
-        setPaying(false);
-        return;
-      }
-
-      setPaying(false);
-      onSuccess('monime', result.reference);
-    } catch (err: any) {
-      onFail(err.message || 'Payment failed. Please try again.', 'unknown');
-      setPaying(false);
-    }
+    setPaying(false);
   };
 
   const payLabel = paying
@@ -270,6 +261,11 @@ export function ServicePaymentStep({
   return (
     <div className="min-h-screen bg-slate-50 lg:pb-10">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8">
+        {monimeStartUncertain && (
+          <p role="status" className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+            We couldn’t confirm checkout opened. <a className="underline" href="/?page=payments&tab=history">Check Payments history</a> before starting another payment.
+          </p>
+        )}
         <button onClick={onBack} className="inline-flex items-center gap-2 min-h-[44px] text-sm text-slate-500 hover:text-slate-700 mb-3">
           <ArrowLeft className="w-4 h-4" /> Back
         </button>

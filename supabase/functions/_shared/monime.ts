@@ -28,28 +28,38 @@ function timingEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function normalizeSignature(signature: string): string {
-  return signature.trim().replace(/^sha256=/i, "").replace(/["'\s]/g, "");
-}
-
-/** HMAC-SHA256 over the raw webhook body. Accepts hex or `sha256=<hex>`, plus base64. */
-export async function verifyMonimeSignature(payload: string, signature: string, secret: string): Promise<boolean> {
+/** Caph HMAC-SHA256 signs `<delivery timestamp>_<raw body>`. */
+export async function verifyMonimeSignature(
+  payload: string | Uint8Array,
+  signature: string,
+  secret: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): Promise<boolean> {
   if (!signature || !secret) return false;
   try {
+    const parts = signature.split(",").map((part) => part.trim());
+    const timestamps = parts.filter((part) => part.startsWith("t="));
+    const signatures = parts.filter((part) => part.startsWith("v1="));
+    if (timestamps.length !== 1 || signatures.length !== 1) return false;
+    const timestamp = timestamps[0].slice(2);
+    if (!/^[0-9]+$/.test(timestamp)) return false;
+    const sentAt = Number(timestamp);
+    if (!Number.isSafeInteger(sentAt) || nowSeconds - sentAt > 300 || sentAt - nowSeconds > 60) return false;
+    const encoder = new TextEncoder();
+    const prefix = encoder.encode(`${timestamp}_`);
+    const body = typeof payload === "string" ? encoder.encode(payload) : payload;
+    const signed = new Uint8Array(prefix.length + body.length);
+    signed.set(prefix);
+    signed.set(body, prefix.length);
     const key = await crypto.subtle.importKey(
       "raw",
-      new TextEncoder().encode(secret),
+      encoder.encode(secret),
       { name: "HMAC", hash: "SHA-256" },
       false,
       ["sign"],
     );
-    const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
-    const bytes = new Uint8Array(sig);
-    const hex = bytesToHex(bytes);
-    const b64 = bytesToB64(bytes);
-    const provided = normalizeSignature(signature);
-    const providedLower = provided.toLowerCase();
-    return timingEqual(hex, providedLower) || timingEqual(hex.toUpperCase(), provided) || timingEqual(b64, provided);
+    const sig = await crypto.subtle.sign("HMAC", key, signed);
+    return timingEqual(bytesToB64(new Uint8Array(sig)), signatures[0].slice(3));
   } catch {
     return false;
   }
@@ -79,16 +89,20 @@ export function extractCaphEvent(event: any): {
   const nested = event?.event && typeof event.event === "object" ? event.event : event;
   const eventId = String(nested?.id || event?.id || "").trim();
   const eventName = canonEventName(nested?.name || event?.name || event?.type || event?.eventType || nested?.type);
-  const data = event?.data || nested?.data || event?.object || nested?.object || event;
+  const object = event?.object || nested?.object;
+  const data = event?.data || nested?.data || object || event;
+  const isCheckout = eventName.startsWith("checkout_session_") || object?.type === "checkout_session";
   const sessionId = String(
-    data?.checkoutSessionId || data?.checkout_session_id || data?.sessionId || data?.id || "",
+    data?.checkoutSessionId || data?.checkout_session_id || data?.sessionId ||
+      (data?.ownershipGraph?.owner?.type === "checkout_session" ? data.ownershipGraph.owner.id : "") ||
+      (isCheckout ? object?.id || data?.id : "") || "",
   ).trim();
   const metadata = data?.metadata || {};
   const reference = String(data?.reference || metadata?.reference || "").trim();
   const relatedId = String(metadata?.related_id || data?.related_id || "").trim();
   const paymentData = data?.paymentData || data?.payment_data || {};
   const channelData = paymentData?.channelData || paymentData?.channel_data || {};
-  const paymentId = String(data?.paymentId || data?.payment_id || paymentData?.id || data?.id || "").trim();
+  const paymentId = String(data?.paymentId || data?.payment_id || paymentData?.id || (!isCheckout ? data?.id : "") || "").trim();
   const status = String(data?.status || data?.paymentStatus || "").toLowerCase();
   const providerId = channelData?.providerId || channelData?.provider_id || null;
   const channel = paymentData?.channel || data?.channel || null;
@@ -135,7 +149,7 @@ export function classifyPaymentFailure(
 ): { code: PaymentFailureCode; reason: string } {
   const st = String(status || "").toLowerCase();
   if (st === "cancelled" || st === "canceled") {
-    return { code: "cancelled", reason: "You cancelled checkout before payment was completed. Nothing was charged." };
+    return { code: "cancelled", reason: "The checkout session was cancelled before it completed." };
   }
   const text = pickFailureText(payload);
   const blob = `${blobOf(payload)} ${text} ${st}`;
@@ -203,17 +217,45 @@ export function classifySessionStatus(sessionStatus: string): "completed" | "fai
   return "pending";
 }
 
-/** Amount in minor units from a checkout / payment event, when Monime includes it. */
+/** Informational only: never substitute checkout line prices for settled payment evidence. */
 export function extractAmountMinor(data: any): number | null {
   const candidates = [
     data?.amount?.value,
     data?.paymentData?.amount?.value,
-    data?.lineItems?.data?.[0]?.price?.value,
-    data?.lineItems?.[0]?.price?.value,
   ];
   for (const c of candidates) {
-    const n = Number(c);
-    if (Number.isFinite(n) && n > 0) return Math.round(n);
+    if (typeof c === "number" && Number.isSafeInteger(c) && c > 0) return c;
   }
   return null;
+}
+
+export type CaphPaymentEvidence = {
+  id: string;
+  orderNumber: string;
+  amountMinor: number;
+  currency: string;
+  providerId: string | null;
+  channel: string | null;
+  raw: unknown;
+};
+
+/** Payment results are checked against the session's order, even after filtering server-side. */
+export function extractCaphPaymentEvidence(payments: unknown, orderNumber: string): CaphPaymentEvidence | null {
+  if (!Array.isArray(payments) || !orderNumber) return null;
+  const completed = payments.filter((payment) => payment?.status === "completed");
+  if (completed.length !== 1) return null;
+  const payment = completed[0];
+  if (payment.orderNumber !== orderNumber || typeof payment.id !== "string" || !payment.id.trim()) return null;
+  const { currency, value } = payment.amount ?? {};
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0 ||
+    typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) return null;
+  return {
+    id: payment.id,
+    orderNumber,
+    amountMinor: value,
+    currency,
+    providerId: typeof payment.channel?.provider === "string" ? payment.channel.provider : null,
+    channel: typeof payment.channel?.type === "string" ? payment.channel.type : null,
+    raw: payment,
+  };
 }

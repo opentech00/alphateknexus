@@ -22,6 +22,18 @@ jobs:
 
       - run: npm run lint
 
+      - run: npm run test:payments
+
+      - run: npx playwright install --with-deps chromium
+
+      - run: npm run test:payments:web
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - run: deno test --no-lock --node-modules-dir=none --allow-env=MONIME_ACCESS_KEY,MONIME_SPACE_ID supabase/functions/_shared/monimeSessionCreate_test.ts supabase/functions/_shared/monimeVerification_test.ts
+
       - run: npm run build
         env:
           VITE_SUPABASE_URL: https://example.supabase.co

@@ -35,20 +35,24 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const { booking_id, action = "summary", reference, app_origin } = await req.json();
+    const { booking_id, action = "summary", reference } = await req.json();
     if (!booking_id) return json({ error: "Missing booking_id" }, 400);
-    const appOrigin = resolveReturnOrigin(app_origin || req.headers.get("Origin"));
+    const appOrigin = resolveReturnOrigin();
 
     const authHeader = req.headers.get("Authorization");
-    if (!authHeader) return json({ error: "Unauthorized" }, 401);
+    const bearer = authHeader?.match(/^Bearer\s+(\S+)$/i);
+    if (!authHeader || !bearer) return json({ error: "Unauthorized" }, 401);
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const caller = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY")!);
+    const { data: { user }, error: userErr } = await caller.auth.getUser(bearer[1]);
+    if (userErr || !user) return json({ error: "Unauthorized" }, 401);
 
     const supabase = createClient(
-      Deno.env.get("SUPABASE_URL")!,
+      supabaseUrl,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-      { global: { headers: { Authorization: authHeader } } },
+      { auth: { persistSession: false, autoRefreshToken: false } },
     );
-    const { data: { user }, error: userErr } = await supabase.auth.getUser();
-    if (userErr || !user) return json({ error: "Unauthorized" }, 401);
 
     const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
     const isAdmin = jwtAppRoleFromHeader(authHeader) === "admin" || profile?.role === "admin";
@@ -99,8 +103,8 @@ Deno.serve(async (req: Request) => {
         .select("reference, checkout_url, amount_sle, created_at")
         .eq("related_id", booking_id)
         .eq("kind", "field")
+        .eq("initiated_by", user.id)
         .eq("status", "pending")
-        .gte("created_at", new Date(Date.now() - 30 * 60 * 1000).toISOString())
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -129,6 +133,10 @@ Deno.serve(async (req: Request) => {
       referenceBase: `FLD-${booking.id.slice(0, 8).toUpperCase()}`,
       label: "On-site payment",
     });
+
+    if (!session.checkoutUrl) {
+      return json({ error: "The checkout is being confirmed. Check its status before trying again.", reference: session.reference }, 409);
+    }
 
     return json({
       checkoutUrl: session.checkoutUrl,

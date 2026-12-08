@@ -421,7 +421,7 @@ export function DivisionBookingsPanel({
                               submittedAt={booking.created_at}
                             />
                           ) : activeTab === 'messages' ? (
-                            <MessageThread bookingId={booking.id} actor={actor} />
+                            <MessageThread bookingId={booking.id} actor={actor} canOpenTicket />
                           ) : (
                             <DocumentUpload bookingId={booking.id} serviceSlug={booking.services?.slug} actor={actor} />
                           )}

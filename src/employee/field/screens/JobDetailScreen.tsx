@@ -43,6 +43,7 @@ export function JobDetailScreen({ assignmentId, onBack, embedded = false }: {
   const photoInputRef = useRef<HTMLInputElement>(null);
   const [evidenceType, setEvidenceType] = useState<'before' | 'after'>('before');
   const [messageText, setMessageText] = useState('');
+  const [sendToClient, setSendToClient] = useState(false);
   const [noteText, setNoteText] = useState('');
   const [showPauseModal, setShowPauseModal] = useState(false);
   const [pauseReason, setPauseReason] = useState('');
@@ -193,7 +194,7 @@ export function JobDetailScreen({ assignmentId, onBack, embedded = false }: {
 
   const handleSendMessage = () => {
     if (!messageText.trim()) return;
-    sendMessage(assignmentId, messageText.trim());
+    sendMessage(assignmentId, messageText.trim(), { toClient: sendToClient && !!assignment.booking_id });
     setMessageText('');
   };
 
@@ -519,8 +520,16 @@ export function JobDetailScreen({ assignmentId, onBack, embedded = false }: {
                   )}
                   <div ref={messagesEndRef} />
                 </div>
-                {assignment.status === 'in_progress' && (
-                  <div className="border-t border-slate-100 p-3 flex gap-2">
+                {['accepted', 'in_progress', 'paused', 'pending_review'].includes(assignment.status) && (
+                  <div className="border-t border-slate-100 p-3 space-y-2">
+                    {assignment.booking_id && (
+                      <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                        <input type="checkbox" checked={sendToClient} onChange={(e) => setSendToClient(e.target.checked)} />
+                        Send to the client
+                      </label>
+                    )}
+                    <p className="text-[11px] text-slate-500">{sendToClient ? 'The client, admin, and employee portal will see this message.' : 'Internal field note. The client will not see it.'}</p>
+                  <div className="flex gap-2">
                     <input
                       value={messageText}
                       onChange={e => setMessageText(e.target.value)}
@@ -531,6 +540,7 @@ export function JobDetailScreen({ assignmentId, onBack, embedded = false }: {
                     <button onClick={handleSendMessage} className="p-2 bg-emerald-600 rounded-lg text-white hover:bg-emerald-700 transition-colors">
                       <Send className="w-4 h-4" />
                     </button>
+                  </div>
                   </div>
                 )}
               </div>

@@ -1,176 +1,49 @@
-import { classifyPaymentFailure, classifySessionStatus, MONIME_API_BASE, monimeHeaders } from "./monime.ts";
+import {
+  type CaphPaymentEvidence,
+  classifyPaymentFailure,
+  extractCaphPaymentEvidence,
+  MONIME_API_BASE,
+  monimeHeaders,
+} from "./monime.ts";
+import { recoverMonimeCheckout } from "./monimeSessionCreate.ts";
 
-function purposeDescription(monimePayment: any): string {
-  const kind = monimePayment.kind;
-  if (monimePayment.purpose === "wallet_topup") return "Wallet top-up via Monime";
-  if (monimePayment.purpose === "invoice") return "Invoice payment via Monime";
-  if (monimePayment.purpose === "booking") {
-    if (kind === "deposit") return "Booking deposit via Monime";
-    if (kind === "balance") return "Booking balance via Monime";
-    if (kind === "field") return "On-site booking payment via Monime";
-    return "Booking payment via Monime";
-  }
-  return "Subscription payment via Monime";
-}
+export type MonimeStatus = "pending" | "processing" | "completed" | "failed" | "cancelled";
 
-async function creditWallet(supabase: any, monimePayment: any, paymentId: string, recordedBy: string) {
-  const { data: existingTxn } = await supabase
-    .from("wallet_transactions")
-    .select("id")
-    .eq("monime_payment_id", monimePayment.id)
-    .maybeSingle();
-  if (existingTxn) return;
-
-  const { data: walletTx, error: walletErr } = await supabase
-    .from("wallet_transactions")
-    .insert({
-      user_id: monimePayment.user_id,
-      type: "topup",
-      amount_sle: monimePayment.amount_sle,
-      method: "monime",
-      reference: monimePayment.reference,
-      description: `Top-up via Monime (${paymentId})`,
-      status: "completed",
-      recorded_by: recordedBy,
-      monime_payment_id: monimePayment.id,
-    })
-    .select("id")
-    .maybeSingle();
-
-  if (walletErr) {
-    console.error("Wallet credit insert FAILED:", walletErr.message, "for payment", monimePayment.id);
-  } else if (walletTx && !monimePayment.related_id) {
-    await supabase.from("monime_payments").update({ related_id: walletTx.id }).eq("id", monimePayment.id);
-  }
-}
-
-/** Credits the ledger once per completed Monime payment. Booking and invoice credit is atomic in SQL. */
-export async function fulfillMonimePayment(
-  supabase: any,
-  monimePayment: any,
-  paymentId: string,
-  recordedBy = "monime_webhook",
-) {
-  if (monimePayment.purpose === "wallet_topup") {
-    await creditWallet(supabase, monimePayment, paymentId, recordedBy);
-    return;
-  }
-  const { error } = await supabase.rpc("apply_monime_ledger", { p_monime_payment_id: monimePayment.id });
-  if (error) console.error("apply_monime_ledger failed:", error.message, "for payment", monimePayment.id);
-}
-
-export async function issueReceiptIfNeeded(supabase: any, monimePayment: any, paymentId: string) {
-  const { data: byPayment } = await supabase
-    .from("payment_receipts")
-    .select("id")
-    .eq("monime_payment_id", monimePayment.id)
-    .maybeSingle();
-  if (byPayment) return;
-
-  const { data: byReference } = await supabase
-    .from("payment_receipts")
-    .select("id")
-    .eq("reference", monimePayment.reference)
-    .limit(1)
-    .maybeSingle();
-  if (byReference) {
-    await supabase
-      .from("payment_receipts")
-      .update({ monime_payment_id: monimePayment.id, payment_id: paymentId || null })
-      .eq("id", byReference.id);
-    return;
-  }
-
-  const { data: receiptNum } = await supabase.rpc("generate_receipt_number");
-  if (!receiptNum) {
-    console.error("Failed to generate receipt number");
-    return;
-  }
-
-  const { data: receipt } = await supabase
-    .from("payment_receipts")
-    .insert({
-      user_id: monimePayment.user_id,
-      monime_payment_id: monimePayment.id,
-      receipt_number: receiptNum,
-      reference: monimePayment.reference,
-      amount_sle: monimePayment.amount_sle,
-      currency: monimePayment.currency || "SLE",
-      purpose: monimePayment.purpose,
-      description: purposeDescription(monimePayment),
-      payment_method: "monime",
-      payment_id: paymentId,
-      paid_at: new Date().toISOString(),
-    })
-    .select("id")
-    .maybeSingle();
-
-  if (!receipt) return;
-
-  try {
-    await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/send-payment-receipt`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
-      },
-      body: JSON.stringify({ receiptId: receipt.id }),
-    });
-  } catch (e) {
-    console.error("Receipt email send failed:", e instanceof Error ? e.message : e);
-  }
-}
+export type MonimeOutcome = {
+  status: MonimeStatus;
+  error?: string;
+  receipt_id?: string | null;
+  failure_code?: string | null;
+  failure_reason?: string | null;
+  resumable?: boolean;
+  retryable?: boolean;
+};
 
 export type CompleteMonimeOpts = {
   recordedBy: string;
-  paymentId?: string;
-  payload?: unknown;
-  webhookEventId?: string | null;
-  providerId?: string | null;
-  channel?: string | null;
+  evidence?: CaphPaymentEvidence;
 };
 
 export async function completeMonimePayment(
   supabase: any,
   monimePayment: any,
   opts: CompleteMonimeOpts,
-): Promise<{ already: boolean }> {
-  const paymentId = opts.paymentId || monimePayment.payment_id || "";
-  const extras: Record<string, unknown> = {};
-  if (opts.webhookEventId) extras.webhook_event_id = opts.webhookEventId;
-  if (opts.providerId) extras.provider_id = opts.providerId;
-  if (opts.channel) extras.channel = opts.channel;
-
-  let already = monimePayment.status === "completed";
-
-  if (already) {
-    if (Object.keys(extras).length) {
-      await supabase.from("monime_payments").update(extras).eq("id", monimePayment.id);
-    }
-  } else {
-    const { data: updated, error: updErr } = await supabase
-      .from("monime_payments")
-      .update({
-        status: "completed",
-        payment_id: paymentId || monimePayment.payment_id,
-        paid_at: new Date().toISOString(),
-        raw_payload: opts.payload ?? monimePayment.raw_payload,
-        updated_at: new Date().toISOString(),
-        ...extras,
-      })
-      .eq("id", monimePayment.id)
-      .in("status", ["pending", "failed", "cancelled"])
-      .select("id")
-      .maybeSingle();
-    if (updErr) console.error("Failed to mark monime_payment completed:", updErr.message);
-    already = !updated;
-  }
-
-  const completedRow = { ...monimePayment, status: "completed" };
-  await fulfillMonimePayment(supabase, completedRow, paymentId, opts.recordedBy);
-  await issueReceiptIfNeeded(supabase, completedRow, paymentId);
-  await resolveUnmatchedFor(supabase, completedRow);
-  return { already };
+): Promise<MonimeOutcome & { already?: boolean }> {
+  const { evidence } = opts;
+  const { data, error } = await supabase.rpc("settle_monime_payment", {
+    p_id: monimePayment.id,
+    p_session_id: monimePayment.checkout_session_id ?? null,
+    p_order_number: evidence?.orderNumber ?? null,
+    p_provider_payment_id: evidence?.id ?? null,
+    p_amount_minor: evidence?.amountMinor ?? null,
+    p_currency: evidence?.currency ?? null,
+    p_provider_id: evidence?.providerId ?? null,
+    p_channel: evidence?.channel ?? null,
+    p_evidence: evidence?.raw ?? null,
+    p_recorded_by: opts.recordedBy,
+  });
+  if (error) throw new Error(`Settlement: ${error.message}`);
+  return data;
 }
 
 export async function recordMonimeFailure(
@@ -178,84 +51,129 @@ export async function recordMonimeFailure(
   monimePayment: any,
   status: "failed" | "cancelled",
   payload?: unknown,
-  extras: Record<string, unknown> = {},
+  _extras: Record<string, unknown> = {},
 ) {
   const { code, reason } = classifyPaymentFailure(status, payload ?? monimePayment.raw_payload);
-  const { error } = await supabase
-    .from("monime_payments")
-    .update({
-      status,
-      failure_code: code,
-      failure_reason: reason,
-      raw_payload: payload ?? monimePayment.raw_payload,
-      updated_at: new Date().toISOString(),
-      ...extras,
-    })
-    .eq("id", monimePayment.id)
-    .in("status", ["pending", "failed", "cancelled"]);
-  if (error) console.error("Failed to record Monime failure:", error.message, monimePayment.id);
-  return { code, reason };
-}
-
-/** Closes inbox rows for events that later matched this payment (e.g. webhook raced checkout insert). */
-export async function resolveUnmatchedFor(supabase: any, monimePayment: any) {
-  const filters: string[] = [];
-  if (monimePayment.checkout_session_id) filters.push(`session_id.eq.${monimePayment.checkout_session_id}`);
-  if (monimePayment.reference) filters.push(`reference.eq.${monimePayment.reference}`);
-  if (!filters.length) return;
-  await supabase
-    .from("monime_webhook_unmatched")
-    .update({
-      status: "resolved",
-      matched_payment_id: monimePayment.id,
-      resolved_at: new Date().toISOString(),
-      note: "Matched automatically",
-    })
-    .eq("status", "open")
-    .or(filters.join(","));
+  const { data, error } = await supabase.rpc("record_monime_terminal_session", {
+    p_id: monimePayment.id,
+    p_session_id: monimePayment.checkout_session_id,
+    p_status: status,
+    p_code: code,
+    p_reason: reason,
+    p_payload: payload ?? monimePayment.raw_payload ?? null,
+  });
+  if (error) throw new Error(`Terminal session: ${error.message}`);
+  return { code, reason, outcome: data as MonimeOutcome };
 }
 
 /**
  * Reads the checkout session from Monime and applies the result locally.
- * Returns our status: completed | failed | cancelled | pending.
+ * A paid session is a signal to look up its Payment, never proof of its amount.
  */
 export async function refreshMonimeSession(
   supabase: any,
   monimePayment: any,
   recordedBy: string,
-): Promise<{ status: string; error?: string; failure_code?: string; failure_reason?: string }> {
-  if (monimePayment.status === "completed") {
-    await completeMonimePayment(supabase, monimePayment, { recordedBy, paymentId: monimePayment.payment_id || "" });
-    return { status: "completed" };
+  fetcher: typeof fetch = fetch,
+): Promise<MonimeOutcome> {
+  try {
+    return await refresh();
+  } catch (error) {
+    console.error("Monime refresh failed", monimePayment.id, error instanceof Error ? error.message : error);
+    return {
+      status: monimePayment.status === "pending" && !monimePayment.provider_completed_at ? "pending" : "processing",
+      error: "Payment verification is temporarily unavailable.",
+    };
   }
 
-  const monimeKey = Deno.env.get("MONIME_ACCESS_KEY");
-  const spaceId = Deno.env.get("MONIME_SPACE_ID");
-  if (!monimeKey || !spaceId) return { status: monimePayment.status, error: "Monime not configured" };
-  if (!monimePayment.checkout_session_id) return { status: monimePayment.status };
+  async function refresh(): Promise<MonimeOutcome> {
+    if (monimePayment.status === "completed" || monimePayment.provider_payment_id_verified) {
+      const local = await completeMonimePayment(supabase, monimePayment, { recordedBy });
+      if (local.status === "completed" || monimePayment.provider_payment_id_verified) return local;
+    }
 
-  const res = await fetch(`${MONIME_API_BASE}/checkout-sessions/${monimePayment.checkout_session_id}`, {
-    method: "GET",
-    headers: monimeHeaders(monimeKey, spaceId),
+    if (!monimePayment.checkout_session_id && monimePayment.status === "pending") {
+      monimePayment = await recoverMonimeCheckout(supabase, monimePayment, fetcher);
+    }
+    const sessionId = monimePayment.checkout_session_id;
+    if (!sessionId) {
+      return { status: "processing" };
+    }
+
+    const monimeKey = Deno.env.get("MONIME_ACCESS_KEY");
+    const spaceId = Deno.env.get("MONIME_SPACE_ID");
+    if (!monimeKey || !spaceId) throw new Error("Monime is not configured");
+    const headers = monimeHeaders(monimeKey, spaceId);
+    async function get(path: string) {
+      const res = await fetcher(`${MONIME_API_BASE}${path}`, { headers, signal: AbortSignal.timeout(6000) });
+      if (!res.ok) throw new Error(`Provider lookup returned ${res.status}`);
+      const body = await res.json();
+      if (body?.success !== true) throw new Error("Invalid Monime API envelope");
+      return body;
+    }
+
+    const session = await get(`/checkout-sessions/${encodeURIComponent(sessionId)}`);
+    const result = session.result;
+    if (result?.id !== sessionId || (result.reference != null && result.reference !== monimePayment.reference)) {
+      throw new Error("Monime session identity mismatch");
+    }
+    if (result.status === "completed") {
+      const { error } = await supabase.rpc("note_monime_checkout_completed", { p_id: monimePayment.id, p_session_id: sessionId });
+      if (error) throw new Error(error.message);
+      // Mark locally too so an exception during the next GET cannot return a resumable state.
+      monimePayment.provider_completed_at ||= new Date().toISOString();
+      if (typeof result.orderNumber !== "string" || !result.orderNumber.trim()) return { status: "processing" };
+      const query = new URLSearchParams({ orderNumber: result.orderNumber, limit: "50" });
+      const payments = await get(`/payments?${query}`);
+      const evidence = payments.pagination?.next ? null : extractCaphPaymentEvidence(payments.result, result.orderNumber);
+      if (!evidence) return { status: "processing" };
+      return await completeMonimePayment(supabase, monimePayment, { recordedBy, evidence });
+    }
+
+    if (result.status === "expired" || result.status === "cancelled") {
+      return (await recordMonimeFailure(
+        supabase, monimePayment, result.status === "expired" ? "failed" : "cancelled", session,
+      )).outcome;
+    }
+    if (result.status !== "pending" || monimePayment.status !== "pending" || monimePayment.provider_completed_at) {
+      return { status: "processing" };
+    }
+    const stillPayable = result.expireTime == null || Date.parse(result.expireTime) > Date.now();
+    if (!stillPayable) return { status: "processing" };
+    const { data: matches, error: matchError } = await supabase.rpc("monime_checkout_matches_obligation", {
+      p_payment_id: monimePayment.id,
+    });
+    // Compatibility when checkout endpoints are staged ahead of the migrations.
+    // This can only expose a previously persisted, provider-confirmed live URL.
+    const resumable = matches === true || matchError?.code === "PGRST202"
+      && !monimePayment.intent_id && Deno.env.get("MONIME_REQUIRE_CHECKOUT_RESERVATION") !== "true";
+    return { status: resumable ? "pending" : "processing", resumable };
+  }
+}
+
+export async function findMonimeAttempt(supabase: any, sessionId?: string | null, reference?: string | null) {
+  if (!sessionId && !reference) return null;
+  const query = supabase.from("monime_payments").select("*");
+  if (sessionId) query.eq("checkout_session_id", sessionId);
+  if (reference) query.eq("reference", reference);
+  const { data, error } = await query.limit(2);
+  if (error) throw new Error(error.message);
+  return data?.length === 1 ? data[0] : null;
+}
+
+export async function processMonimeInboxEntry(supabase: any, entry: any) {
+  const payment = await findMonimeAttempt(supabase, entry.session_id, entry.reference);
+  const result = payment ? await refreshMonimeSession(supabase, payment, "monime_webhook") : null;
+  const resolved = result?.status === "completed" ||
+    (entry.outcome !== "completed" && (result?.status === "failed" || result?.status === "cancelled"));
+  const { error } = await supabase.rpc("finish_monime_inbox", {
+    p_id: entry.id,
+    p_attempt: entry.recovery_attempts,
+    p_payment_id: payment?.id ?? null,
+    p_resolved: resolved,
+    p_note: !payment ? "No unique checkout session/reference match"
+      : resolved ? "Verified against Monime and local ledger"
+      : "Awaiting provider or ledger verification",
   });
-  if (!res.ok) {
-    return { status: monimePayment.status, error: `Monime API error: ${res.status}` };
-  }
-
-  const session = await res.json();
-  const result = session.result || session;
-  const kind = classifySessionStatus(result.status || result.paymentStatus || "");
-  const paymentId: string = result.paymentId || result.payment_id || result.id || "";
-
-  if (kind === "completed") {
-    await completeMonimePayment(supabase, monimePayment, { recordedBy, paymentId, payload: session });
-    return { status: "completed" };
-  }
-
-  if ((kind === "failed" || kind === "cancelled") && monimePayment.status !== "completed") {
-    const recorded = await recordMonimeFailure(supabase, monimePayment, kind, session);
-    return { status: kind, error: recorded.reason, failure_code: recorded.code, failure_reason: recorded.reason };
-  }
-
-  return { status: kind === "pending" ? monimePayment.status : kind };
+  if (error) throw new Error(error.message);
 }

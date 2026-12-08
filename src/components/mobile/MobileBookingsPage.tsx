@@ -205,11 +205,9 @@ export function MobileBookingsPage({ onNavigate, onRebook, initialExpandId, focu
     if (balance <= 0) return;
     setPayingSubId(subscriptionId);
     try {
-      const result = await startMonimePayment(balance, 'invoice', invoice.id, invoice.invoice_number, { nextPage: 'smart-sort-subs' });
-      if (result.redirected || result.hosted) return;
-      toast.info('Complete payment in Monime. This page updates when the bank confirms.');
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : 'Failed to start payment.');
+      await startMonimePayment(balance, 'invoice', invoice.id, invoice.invoice_number, { nextPage: 'smart-sort-subs', invoiceSource: 'smart_sort' });
+    } catch {
+      toast.info('We couldn’t confirm checkout opened. Check your Payments history before starting another payment.');
     } finally {
       setPayingSubId(null);
     }

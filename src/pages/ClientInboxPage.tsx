@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { PortalPage } from '../components/portal/PortalPage';
 import { SupportPage } from './SupportPage';
 import { MessageThread } from '../components/MessageThread';
+import { unreadMessageCount } from '../lib/bookingThread';
 
 type InboxTab = 'tickets' | 'jobs';
 
@@ -23,6 +24,7 @@ export function ClientInboxPage({ onBack }: { onBack?: () => void }) {
   const [threads, setThreads] = useState<JobThread[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeJob, setActiveJob] = useState<JobThread | null>(null);
+  const [unread, setUnread] = useState(0);
 
   const loadJobs = useCallback(async () => {
     if (!user) return;
@@ -71,6 +73,7 @@ export function ClientInboxPage({ onBack }: { onBack?: () => void }) {
   }, [user]);
 
   useEffect(() => { void loadJobs(); }, [loadJobs]);
+  useEffect(() => { void unreadMessageCount().then(setUnread); }, [activeJob, threads.length]);
 
   return (
     <PortalPage
@@ -81,7 +84,7 @@ export function ClientInboxPage({ onBack }: { onBack?: () => void }) {
       <div role="tablist" aria-label="Inbox" className="flex gap-1 overflow-x-auto bg-white border border-slate-200 rounded-2xl p-1.5 shadow-sm">
         {([
           { id: 'tickets' as const, label: 'Tickets', icon: LifeBuoy },
-          { id: 'jobs' as const, label: 'Job chats', icon: MessageSquare },
+          { id: 'jobs' as const, label: unread > 0 ? `Job chats (${unread})` : 'Job chats', icon: MessageSquare },
         ]).map(({ id, label, icon: Icon }) => (
           <button
             key={id}

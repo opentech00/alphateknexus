@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useContext } from 'react';
 import { Send, MessageSquare, Shield, X, ImagePlus, Loader2, Download } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { markBookingMessagesRead, openSupportTicketFromBooking } from '../lib/bookingThread';
 import { openDocument } from '../lib/storageUrls';
 import { SignedImage } from './SignedImage';
 import { AuthContext } from '../contexts/AuthContext';
@@ -21,12 +22,13 @@ interface MessageThreadProps {
   bookingId: string;
   onClose?: () => void;
   actor?: { id: string; name?: string; isAdmin?: boolean };
+  canOpenTicket?: boolean;
 }
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB
 const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
-export function MessageThread({ bookingId, onClose, actor }: MessageThreadProps) {
+export function MessageThread({ bookingId, onClose, actor, canOpenTicket = false }: MessageThreadProps) {
   const ctx = useContext(AuthContext);
   const user = actor ? { id: actor.id, email: undefined, user_metadata: { full_name: actor.name } } : ctx?.user;
   const isAdmin = actor ? !!actor.isAdmin : !!ctx?.isAdmin;
@@ -37,6 +39,8 @@ export function MessageThread({ bookingId, onClose, actor }: MessageThreadProps)
   const [uploadingImage, setUploadingImage] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingImage, setPendingImage] = useState<{ url: string; path: string; name: string } | null>(null);
+  const [seenIds, setSeenIds] = useState<Set<string>>(new Set());
+  const [ticketState, setTicketState] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -88,7 +92,14 @@ export function MessageThread({ bookingId, onClose, actor }: MessageThreadProps)
     if (err) {
       setError('Failed to load messages');
     } else {
-      setMessages(data || []);
+      const rows = data || [];
+      setMessages(rows);
+      await markBookingMessagesRead(bookingId);
+      const ownIds = rows.filter((row) => row.sender_id === user?.id).map((row) => row.id);
+      if (ownIds.length) {
+        const { data: reads } = await supabase.from('message_reads').select('message_id').in('message_id', ownIds);
+        setSeenIds(new Set((reads || []).map((row: { message_id: string }) => row.message_id)));
+      }
     }
     setLoading(false);
   }
@@ -205,6 +216,18 @@ export function MessageThread({ bookingId, onClose, actor }: MessageThreadProps)
             <p className="text-xs text-slate-300 truncate max-w-[180px]">
               Booking #{bookingId.slice(0, 8)}
             </p>
+            {canOpenTicket && (
+              <button type="button" className="text-[11px] font-semibold text-emerald-300"
+                onClick={() => {
+                  const subject = window.prompt('Ticket subject', 'Booking conversation');
+                  if (!subject) return;
+                  void openSupportTicketFromBooking(bookingId, subject)
+                    .then(() => setTicketState('Support ticket opened for the client.'))
+                    .catch((err: Error) => setError(err.message));
+                }}>
+                Turn into a support ticket
+              </button>
+            )}
           </div>
         </div>
         {onClose && (
@@ -310,6 +333,7 @@ export function MessageThread({ bookingId, onClose, actor }: MessageThreadProps)
                   className={`text-[10px] text-slate-400 mt-1 px-1 ${own ? 'text-right' : 'text-left'}`}
                 >
                   {formatTimestamp(message.created_at)}
+                  {own && seenIds.has(message.id) ? ' · Seen' : ''}
                 </span>
               </div>
             );
@@ -318,6 +342,7 @@ export function MessageThread({ bookingId, onClose, actor }: MessageThreadProps)
         <div ref={messagesEndRef} />
       </div>
 
+      {ticketState && <p className="px-4 py-2 text-xs text-emerald-800 bg-emerald-50">{ticketState}</p>}
       {/* Error banner */}
       {error && (
         <div className="flex items-center gap-2 px-4 py-2 bg-red-50 border-t border-red-100 text-xs text-red-700">

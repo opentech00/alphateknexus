@@ -916,7 +916,7 @@ export function AccountPage({ onNavigate, onQuickBook }: AccountPageProps) {
       {tab === 'spending' && <SpendingDashboard />}
 
       {/* ── Wallet Tab ── */}
-      {tab === 'wallet' && <PaymentsHub onNavigate={onNavigate} onChooseService={() => onNavigate('services')} />}
+      {tab === 'wallet' && <PaymentsHub onNavigate={onNavigate} />}
 
       {/* ── Favorites Tab ── */}
       {tab === 'favorites' && (
@@ -1099,7 +1099,7 @@ export function AccountPage({ onNavigate, onQuickBook }: AccountPageProps) {
         iconBg="bg-blue-50"
         maxWidth="max-w-3xl"
       >
-        <PaymentsHub onNavigate={(page) => { setModal(null); onNavigate(page); }} onChooseService={() => { setModal(null); onNavigate('services'); }} />
+        <PaymentsHub onNavigate={(page) => { setModal(null); onNavigate(page); }} />
       </Modal>
 
       {/* Payment Methods */}

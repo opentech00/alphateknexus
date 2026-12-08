@@ -19,6 +19,7 @@ type MobilePage = 'home' | 'bookings' | 'wallet' | 'profile' | 'services';
 
 interface Props {
   page?: string;
+  initialReceiptId?: string;
   onNavigate: (page: string) => void;
   onSelectService: (svc: any, mode?: 'hire' | 'quote' | 'pickup' | 'subscribe') => void;
   onRebook: (booking: any) => void;
@@ -33,9 +34,10 @@ export function shellTabForPage(page: string): MobilePage {
   return 'home';
 }
 
-export function payTabForPage(page: string): PayTab {
+export function payTabForPage(page: string, receiptId?: string): PayTab {
   if (page === 'billing') return 'bills';
   if (page === 'quotes') return 'quotes';
+  if (page === 'payments' && receiptId) return 'receipts';
   return 'wallet';
 }
 
@@ -63,13 +65,13 @@ function TabBadge({ count }: { count: number }) {
   );
 }
 
-export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebook, onQuickBook }: Props) {
+export function MobileShell({ page = 'home', initialReceiptId, onNavigate, onSelectService, onRebook, onQuickBook }: Props) {
   const { url: logoUrl } = useAppLogo();
   const { profile, user } = useAuth();
   const { vibrate } = useHaptics();
   const { count: dueCount } = useDueInvoices();
   const [mobilePage, setMobilePage] = useState<MobilePage>(() => shellTabForPage(page));
-  const [payTab, setPayTab] = useState<PayTab>(() => payTabForPage(page));
+  const [payTab, setPayTab] = useState<PayTab>(() => payTabForPage(page, initialReceiptId));
   const [openedBookingId, setOpenedBookingId] = useState<string | null>(null);
   const [lastBookingId, setLastBookingId] = useState<string | null>(null);
   const [visited, setVisited] = useState<Record<MobilePage, boolean>>({
@@ -107,8 +109,8 @@ export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebo
     }
     const next = shellTabForPage(page);
     setMobilePage(next);
-    if (next === 'wallet') setPayTab(payTabForPage(page));
-  }, [page]);
+    if (next === 'wallet') setPayTab(payTabForPage(page, initialReceiptId));
+  }, [page, initialReceiptId]);
 
   const touchStartX = useRef(0);
   const touchStartY = useRef(0);
@@ -257,6 +259,7 @@ export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebo
           <div className={mobilePage === 'wallet' ? 'p-4' : 'hidden'}>
             <PaymentsHub
               tab={payTab}
+              initialReceiptId={initialReceiptId}
               onTabChange={setPayTab}
               dueCount={dueCount}
               onNavigate={(next) => {
@@ -264,7 +267,6 @@ export function MobileShell({ page = 'home', onNavigate, onSelectService, onRebo
                 else if (next === 'home') handleSetPage('home');
                 else onNavigate(next);
               }}
-              onChooseService={() => handleSetPage('services')}
             />
           </div>
         )}

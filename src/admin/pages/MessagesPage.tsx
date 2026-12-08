@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
+import { markBookingMessagesRead, openSupportTicketFromBooking } from '../../lib/bookingThread';
 import { openDocument } from '../../lib/storageUrls';
 import { SignedImage } from '../../components/SignedImage';
 import { PageHeader, StatCard, Card, EmptyState, Spinner, ErrorBanner } from '../components/ui';
@@ -21,12 +22,13 @@ interface AdminMessage {
   attachment_name: string | null;
   category: string;
   priority: string;
-  bookings?: { id: string; contact_name: string; services?: { name: string } | null } | null;
+  bookings?: { id: string; user_id?: string; contact_name: string; services?: { name: string } | null } | null;
 }
 
 interface Conversation {
   booking_id: string;
-  booking?: { id: string; contact_name: string; services?: { name: string } | null } | null;
+  booking?: { id: string; user_id?: string; contact_name: string; services?: { name: string } | null } | null;
+  waiting: 'client' | 'us';
   messages: AdminMessage[];
   lastMessageAt: string;
   unreadCount: number;
@@ -59,6 +61,7 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [ticketNote, setTicketNote] = useState('');
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -104,13 +107,19 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
     try {
       const { data, error: err } = await supabase
         .from('messages')
-        .select('id, booking_id, sender_id, sender_name, content, is_admin, created_at, attachment_url, attachment_name, category, priority, bookings(id, contact_name, services(name))')
+        .select('id, booking_id, sender_id, sender_name, content, is_admin, created_at, attachment_url, attachment_name, category, priority, bookings(id, user_id, contact_name, services(name))')
         .order('created_at', { ascending: true })
         .limit(500);
 
       if (err) throw err;
 
       const messages = (data || []) as unknown as AdminMessage[];
+      const { data: { user } } = await supabase.auth.getUser();
+      const ids = messages.map((message) => message.id);
+      const { data: reads } = ids.length && user
+        ? await supabase.from('message_reads').select('message_id').eq('user_id', user.id).in('message_id', ids)
+        : { data: [] };
+      const readIds = new Set((reads || []).map((row: { message_id: string }) => row.message_id));
 
       // Detect new incoming messages for sound
       const currentIds = new Set(messages.map(m => m.id));
@@ -132,6 +141,7 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
             messages: [],
             lastMessageAt: msg.created_at,
             unreadCount: 0,
+            waiting: 'us',
             category: msg.category,
             priority: msg.priority,
           });
@@ -143,7 +153,9 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
         }
         conv.category = msg.category;
         conv.priority = msg.priority;
-        if (!msg.is_admin) conv.unreadCount++;
+        const fromClient = msg.sender_id === conv.booking?.user_id;
+        conv.waiting = fromClient ? 'us' : 'client';
+        if (fromClient && !readIds.has(msg.id)) conv.unreadCount++;
       }
 
       const convs = Array.from(convMap.values()).sort((a, b) =>
@@ -159,6 +171,11 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
   }, [playNotificationSound]);
 
   useEffect(() => { loadMessages(); }, [loadMessages]);
+
+  useEffect(() => {
+    if (!selectedBookingId) return;
+    void markBookingMessagesRead(selectedBookingId).then(() => loadMessages());
+  }, [selectedBookingId, loadMessages]);
 
   // Realtime subscription
   useEffect(() => {
@@ -284,6 +301,16 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
               <div>
                 <p className="font-semibold text-sm text-slate-900">{selectedConv.booking?.contact_name || 'Customer'}</p>
                 <p className="text-xs text-slate-400">{selectedConv.booking?.services?.name || 'Service'}</p>
+                <p className="text-xs font-semibold text-slate-600">{selectedConv.waiting === 'us' ? 'Waiting on us' : 'Waiting on client'}</p>
+                <button type="button" className="text-xs font-semibold text-emerald-700"
+                  onClick={() => {
+                    const subject = window.prompt('Ticket subject', 'Booking conversation');
+                    if (!subject || !selectedBookingId) return;
+                    void openSupportTicketFromBooking(selectedBookingId, subject)
+                      .then(() => setTicketNote('Support ticket opened for the client.'))
+                      .catch((err: Error) => setError(err.message));
+                  }}>Turn into a support ticket</button>
+                {ticketNote && <p className="text-xs text-emerald-700">{ticketNote}</p>}
               </div>
               <div className="flex gap-2">
                 <select

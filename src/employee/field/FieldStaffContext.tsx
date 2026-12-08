@@ -54,7 +54,7 @@ interface FieldStaffContextValue {
   clockIn: (lat?: number, lng?: number) => Promise<void>;
   clockOut: (lat?: number, lng?: number) => Promise<void>;
   todayAttendance: FieldAttendance | null;
-  sendMessage: (assignmentId: string, body: string) => Promise<void>;
+  sendMessage: (assignmentId: string, body: string, options?: { toClient?: boolean }) => Promise<void>;
   addNote: (assignmentId: string, noteText: string, photoUrl?: string) => Promise<void>;
   pauseJob: (assignmentId: string, reason: string) => Promise<void>;
   resumeJob: (assignmentId: string) => Promise<void>;
@@ -65,7 +65,7 @@ interface FieldStaffContextValue {
 const FieldStaffContext = createContext<FieldStaffContextValue | undefined>(undefined);
 
 export function FieldStaffProvider({ children }: { children: ReactNode }) {
-  const { employee } = useAuth();
+  const { employee, user } = useAuth();
   const [assignments, setAssignments] = useState<FieldAssignment[]>([]);
   const [tasks, setTasks] = useState<Record<string, FieldAssignmentTask[]>>({});
   const [checkIns, setCheckIns] = useState<Record<string, FieldCheckIn | null>>({});
@@ -680,7 +680,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
   }, [employee, todayAttendance, queueOrWarn]);
 
   // === NEW: Job messaging ===
-  const sendMessage = useCallback(async (assignmentId: string, body: string) => {
+  const sendMessage = useCallback(async (assignmentId: string, body: string, options?: { toClient?: boolean }) => {
     if (!employee) return;
     const tempId = `temp_${Date.now()}`;
     const tempMsg: JobMessage = {
@@ -706,6 +706,18 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
+      const assignment = assignments.find((row) => row.id === assignmentId);
+      if (options?.toClient && assignment?.booking_id && user) {
+        await supabase.from('messages').insert({
+          booking_id: assignment.booking_id,
+          sender_id: user.id,
+          sender_name: employee.full_name || 'Field team',
+          content: body,
+          is_admin: false,
+          category: 'booking',
+          priority: 'normal',
+        });
+      }
       const { data } = await supabase.from('field_job_messages').insert(payload).select('*').single();
       if (data) {
         setMessages(prev => ({
@@ -714,7 +726,7 @@ export function FieldStaffProvider({ children }: { children: ReactNode }) {
         }));
       }
     } catch { /* ignore */ }
-  }, [employee, queueOrWarn]);
+  }, [employee, user, assignments, queueOrWarn]);
 
   // === NEW: Job notes ===
   const addNote = useCallback(async (assignmentId: string, noteText: string, photoUrl?: string) => {

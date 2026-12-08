@@ -1,6 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
-import { refreshMonimeSession } from "../_shared/monimeFulfill.ts";
+import { findMonimeAttempt, processMonimeInboxEntry, refreshMonimeSession } from "../_shared/monimeFulfill.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -33,12 +33,41 @@ async function embedText(text: string): Promise<number[] | null> {
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   if (!isProcessCaller(req)) return json({ error: "Unauthorized" }, 401);
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
   );
+
+  const reminders = await supabase.rpc("notify_operational_email_reminders");
+  if (reminders.error && reminders.error.code !== "PGRST202") {
+    console.error("Operational email reminders:", reminders.error.message);
+  }
+  const clockIn = await supabase.rpc("notify_clock_in_reminders");
+  if (clockIn.error && clockIn.error.code !== "PGRST202") {
+    console.error("Clock-in email reminders:", clockIn.error.message);
+  }
+
+  const [inbox, unsettled, creations] = await Promise.all([
+    supabase.rpc("claim_monime_inbox", { p_limit: 4 }),
+    supabase.rpc("claim_monime_reconciliation", { p_limit: 4 }),
+    supabase.rpc("due_monime_checkout_creations", {
+      p_space_id: Deno.env.get("MONIME_SPACE_ID") || "", p_limit: 4,
+    }),
+  ]);
+  if (inbox.error) console.error("Monime inbox claim:", inbox.error.message);
+  if (unsettled.error) console.error("Monime reconciliation claim:", unsettled.error.message);
+  if (creations.error) console.error("Monime reservation recovery:", creations.error.message);
+  const recovery = await Promise.allSettled([
+    ...(inbox.data || []).map((entry: unknown) => processMonimeInboxEntry(supabase, entry)),
+    ...(unsettled.data || []).map((payment: unknown) => refreshMonimeSession(supabase, payment, "monime_reconcile")),
+    ...(creations.data || []).map((payment: unknown) => refreshMonimeSession(supabase, payment, "monime_reconcile")),
+  ]);
+  for (const result of recovery) {
+    if (result.status === "rejected") console.error("Monime recovery failed:", result.reason);
+  }
 
   await supabase.rpc("reclaim_stale_jobs");
   const { data: jobs, error } = await supabase.rpc("claim_jobs", { p_limit: 8, p_worker: "process-jobs" });
@@ -73,15 +102,25 @@ Deno.serve(async (req: Request) => {
       } else if (job.kind === "retry_monime") {
         const reference = String(job.payload.reference || "");
         if (!reference) throw new Error("missing reference");
-        const { data: payment } = await supabase
-          .from("monime_payments")
-          .select("*")
-          .eq("reference", reference)
-          .maybeSingle();
+        const payment = await findMonimeAttempt(supabase, null, reference);
         if (!payment) throw new Error("payment not found");
-        if (payment.status === "pending") {
-          await refreshMonimeSession(supabase, payment, "job_retry");
+        const outcome = await refreshMonimeSession(supabase, payment, "monime_reconcile");
+        if (outcome.status === "pending" || outcome.status === "processing") {
+          throw new Error(outcome.error || "Monime settlement is not verified yet");
         }
+      } else if (job.kind === "send_monime_receipt") {
+        const receiptId = String(job.payload.receipt_id || "");
+        if (!receiptId) throw new Error("missing receipt_id");
+        const sent = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/send-payment-receipt`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+          },
+          body: JSON.stringify({ receiptId }),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!sent.ok) throw new Error(`Receipt email delivery returned ${sent.status}`);
       } else if (job.kind === "finance_recon") {
         const day = String(job.payload.day || "").trim();
         const args = day ? { p_day: day } : {};
@@ -101,5 +140,5 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  return json({ claimed: claimed.length, done, failed });
+  return json({ claimed: claimed.length, done, failed, monime_recovery_checked: recovery.length });
 });

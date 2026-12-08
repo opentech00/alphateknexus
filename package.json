@@ -10,6 +10,8 @@
     "dev": "vite",
     "typecheck": "tsc -b",
     "lint": "eslint .",
+    "test:payments": "node --test tests/monime-*.test.mjs",
+    "test:payments:web": "playwright test --config playwright.payments.config.mjs",
     "pwa:icons": "node scripts/generate-pwa-icons.mjs",
     "platform:live": "node scripts/apply-live-platform.mjs",
     "build": "tsc -b && vite build",
@@ -42,7 +44,9 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.4.2",
+    "@electric-sql/pglite": "^0.6.2",
     "@eslint/js": "^9.39.5",
+    "@playwright/test": "^1.65.2",
     "@types/react": "^18.3.11",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.2",

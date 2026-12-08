@@ -21,6 +21,7 @@ import { JobsScreen } from './screens/JobsScreen';
 import { JobDetailScreen } from './screens/JobDetailScreen';
 import { AttendanceScreen } from './screens/AttendanceScreen';
 import { InboxScreen } from './screens/InboxScreen';
+import { unreadMessageCount } from '../../lib/bookingThread';
 import { PerformanceScreen } from './screens/PerformanceScreen';
 import { IncidentReportScreen } from './screens/IncidentReportScreen';
 import { DispatchOffersScreen } from './screens/DispatchOffersScreen';
@@ -107,9 +108,11 @@ function FieldStaffContent() {
   const jobsBadge = assignments.filter((a) =>
     ['assigned', 'accepted', 'in_progress', 'paused'].includes(a.status)
   ).length;
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  useEffect(() => { void unreadMessageCount().then(setUnreadMessages); }, [assignments.length]);
   const inboxBadge = assignments.filter((a) =>
     ['assigned', 'pending_review', 'rejected'].includes(a.status)
-  ).length + incidents.length;
+  ).length + incidents.length + unreadMessages;
 
   const handleTab = (next: Tab) => {
     if (next === 'jobs') {

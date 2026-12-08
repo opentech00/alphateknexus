@@ -18,7 +18,7 @@ function formatWhen(d: string) {
   return new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-/** HMAC-valid Monime webhooks that matched no local payment. */
+/** Signed events still waiting for a verified terminal outcome. */
 export function MonimeUnmatchedInbox({ onChanged }: { onChanged?: () => void }) {
   const [rows, setRows] = useState<UnmatchedEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,14 +65,20 @@ export function MonimeUnmatchedInbox({ onChanged }: { onChanged?: () => void }) 
     try {
       const { data: local } = await supabase
         .from('monime_payments')
-        .select('id')
+        .select('id, checkout_session_id')
         .eq('reference', reference)
         .maybeSingle();
       if (!local) throw new Error(`No local payment with reference ${reference}.`);
-      const { data, error: err } = await supabase.functions.invoke('verify-monime-payment', { body: { reference } });
+      if ((row.session_id && row.session_id !== local.checkout_session_id) ||
+        (!row.session_id && row.reference && row.reference !== reference)) {
+        throw new Error('The local reference does not match the session or reference on this event.');
+      }
+      const { data, error: err } = await supabase.functions.invoke('verify-monime-payment', { body: { reference, exact: true } });
       if (err) throw new Error(err.message || 'Verify failed');
-      if (data?.status !== 'completed' && row.outcome === 'completed') {
-        throw new Error(`Monime reports ${reference} as ${data?.status || 'unknown'}, not completed.`);
+      const applied = data?.applied === true && data?.status === 'completed';
+      const unsuccessful = data?.status === 'failed' || data?.status === 'cancelled';
+      if (data?.reference !== reference || (!applied && !(row.outcome !== 'completed' && unsuccessful))) {
+        throw new Error(`The outcome for ${reference} is not verified for this event (${data?.status || 'unknown'}).`);
       }
       await close(row, 'resolved', `Matched to ${reference} (${data?.status})`, local.id);
       setMessage(`${reference} is ${data?.status}. Event closed.`);
@@ -110,7 +116,7 @@ export function MonimeUnmatchedInbox({ onChanged }: { onChanged?: () => void }) 
       <div className="px-5 py-4 border-b border-amber-100 bg-amber-50/60 flex items-center gap-2">
         <AlertTriangle className="w-4 h-4 text-amber-600" />
         <h3 className="text-sm font-bold text-slate-900">Unmatched Monime events</h3>
-        <span className="text-xs text-slate-500">Signed webhooks with no local payment. Completed ones may be money received.</span>
+        <span className="text-xs text-slate-500">Signed events waiting for a verified match or ledger application.</span>
       </div>
       {error && <p className="px-5 py-3 text-sm text-red-700">{error}</p>}
       {message && <p className="px-5 py-3 text-sm text-slate-700 bg-slate-50 border-b border-slate-100">{message}</p>}

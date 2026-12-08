@@ -1,7 +1,8 @@
 import { PRODUCTION_HTTPS_ORIGIN } from './site';
-import { paymentReturnHref, type PaymentReturnLink } from './paymentReturn';
+import { parsePaymentReturnLocation, paymentReturnHref, type PaymentReturnLink } from './paymentReturn';
 
 export const CHECKOUT_RETURN_MESSAGE = 'atn-monime-return';
+export const CHECKOUT_RETURN_ACK = 'atn-monime-return-ack';
 export const CHECKOUT_OPEN_EVENT = 'atn-checkout-open';
 export const CHECKOUT_CLOSE_EVENT = 'atn-checkout-close';
 export const PAYMENT_RETURN_EVENT = 'atn-payment-return';
@@ -29,7 +30,7 @@ export function allowedCheckoutOrigins(): string[] {
 export function isCheckoutReturnMessage(data: unknown): data is CheckoutReturnMessage {
   if (!data || typeof data !== 'object') return false;
   const value = data as Record<string, unknown>;
-  return value.type === CHECKOUT_RETURN_MESSAGE && typeof value.ref === 'string';
+  return value.type === CHECKOUT_RETURN_MESSAGE && typeof value.ref === 'string' && typeof value.status === 'string';
 }
 
 export function emitCheckoutOpen(detail: CheckoutOpenDetail) {
@@ -41,27 +42,28 @@ export function emitCheckoutClose() {
 }
 
 export function openPaymentReturnInPlace(link: Pick<PaymentReturnLink, 'ref' | 'status'>) {
-  window.history.replaceState({}, '', paymentReturnHref(link.ref, link.status));
+  const href = paymentReturnHref(link.ref, link.status);
+  if (parsePaymentReturnLocation()?.kind === 'payment-return') window.history.replaceState({}, '', href);
+  else window.history.pushState({}, '', href);
   window.dispatchEvent(new CustomEvent(PAYMENT_RETURN_EVENT, { detail: link }));
 }
 
-export function notifyOpenerOfCheckoutReturn(ref: string, status: string) {
+export function notifyOpenerOfCheckoutReturn(ref: string, status: string): (() => void) | undefined {
   const opener = window.opener as Window | null;
-  if (!opener || opener.closed) return false;
-  const payload: CheckoutReturnMessage = { type: CHECKOUT_RETURN_MESSAGE, ref, status };
-  for (const origin of allowedCheckoutOrigins()) {
-    try {
-      opener.postMessage(payload, origin);
-    } catch {
-      /* ignore */
+  if (!opener || opener.closed || !ref) return;
+  const acknowledge = (event: MessageEvent) => {
+    if (event.source === opener && event.data?.type === CHECKOUT_RETURN_ACK && event.data?.ref === ref) {
+      window.close();
     }
-  }
-  // The return window is often production while the opener is the local or in-app origin.
-  // Target '*' so that opener still receives the message; it checks event.origin itself.
+  };
+  window.addEventListener('message', acknowledge);
+  const payload: CheckoutReturnMessage = { type: CHECKOUT_RETURN_MESSAGE, ref, status };
+  // The opener can be an installed or preview app. The receiving host checks window,
+  // origin and reference; this is only a signal to verify, never a payment outcome.
   try {
     opener.postMessage(payload, '*');
   } catch {
     /* ignore */
   }
-  return true;
+  return () => window.removeEventListener('message', acknowledge);
 }

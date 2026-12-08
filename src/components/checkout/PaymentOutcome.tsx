@@ -1,9 +1,63 @@
-import { Loader2, RotateCcw, Search, XCircle } from 'lucide-react';
+import { CheckCircle2, Loader2, RotateCcw, Search, XCircle } from 'lucide-react';
 import { StatusOrb } from './CheckoutUi';
 import {
   describePaymentFailure,
   type PaymentFailureCode,
 } from '../../lib/paymentFailure';
+import { paymentPurposeLabel, verifiedOutcome, type MonimeStatus } from '../../lib/monimeOutcome';
+import { moneySLE } from '../../lib/money';
+
+export function MonimeOutcomeStatus({ reference, result, checking, error }: {
+  reference: string;
+  result: MonimeStatus | null;
+  checking: boolean;
+  error: string;
+}) {
+  const outcome = verifiedOutcome(result);
+  const success = outcome.phase === 'success';
+  const failure = outcome.phase === 'unsuccessful'
+    ? describePaymentFailure(result?.failure_code ?? (result?.status === 'expired' ? 'expired' : undefined), result?.failure_reason, result?.status)
+    : null;
+  const title = success ? 'Payment applied' : failure ? failure.title
+    : !reference ? 'Payment reference needed' : checking ? 'Checking payment'
+    : outcome.phase === 'processing' ? 'Payment processing' : 'Still confirming payment';
+  return (
+    <div role="status" aria-live="polite">
+      <div aria-hidden="true">
+        <StatusOrb tone={success ? 'emerald' : failure?.tone ?? 'amber'}>
+          {success ? <CheckCircle2 className="w-9 h-9" /> : failure ? <XCircle className="w-9 h-9" />
+            : <Loader2 className={`w-9 h-9 ${checking ? 'motion-safe:animate-spin' : ''}`} />}
+        </StatusOrb>
+      </div>
+      <h1 className="text-xl font-bold text-slate-900">{title}</h1>
+      {success && result?.amount !== undefined && (
+        <p className="mt-3 text-sm text-slate-700">{moneySLE(result.amount)} · {paymentPurposeLabel(result.purpose, result.kind)}</p>
+      )}
+      {failure && outcome.phase === 'unsuccessful' && (
+        <>
+          <p className="mt-3 text-sm text-slate-700">{failure.body}</p>
+          <p className="mt-3 text-sm font-semibold text-slate-800">
+            {outcome.exhausted ? 'No retries left. All 3 payment attempts have been used.'
+              : outcome.remaining !== undefined ? `${outcome.remaining} ${outcome.remaining === 1 ? 'attempt' : 'attempts'} remaining.`
+              : outcome.canRetry ? 'You can try again with a new checkout.' : 'A retry is not available for this payment.'}
+          </p>
+          {!outcome.exhausted && !outcome.canRetry && outcome.remaining !== undefined && (
+            <p className="mt-1 text-sm text-slate-700">A retry is not currently available for this payment.</p>
+          )}
+        </>
+      )}
+      {!success && !failure && (
+        <p className="mt-3 text-sm text-slate-700">
+          {!reference ? 'Open the payment from your Payments history to check its status.'
+            : error || (outcome.phase === 'processing'
+              ? 'We’re waiting for the payment to be applied. Check again before making another payment.'
+              : 'Closing checkout or losing your connection doesn’t tell us whether you paid. Check again for an update.')}
+        </p>
+      )}
+      {reference && <p className="mt-4 text-xs text-slate-600 font-mono break-all">Reference: {reference}</p>}
+    </div>
+  );
+}
 
 export function PaymentFailedPanel({
   code,
