@@ -2,6 +2,18 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function redirectReturnPost(req: { method?: string; url?: string }, res: { statusCode: number; setHeader: (name: string, value: string) => void; end: () => void }) {
+  const url = req.url || '';
+  const path = (url.split('?')[0] || '').replace(/\/+$/, '') || '/';
+  if (req.method && req.method !== 'GET' && req.method !== 'HEAD' && (path === '/payment-return' || path === '/field-paid')) {
+    res.statusCode = 303;
+    res.setHeader('Location', url);
+    res.end();
+    return true;
+  }
+  return false;
+}
+
 function clientReturnFallback(): Plugin {
   const rewrite = (url?: string) => {
     if (!url) return url;
@@ -18,13 +30,15 @@ function clientReturnFallback(): Plugin {
   return {
     name: 'client-return-fallback',
     configureServer(server) {
-      server.middlewares.use((req, _res, next) => {
+      server.middlewares.use((req, res, next) => {
+        if (redirectReturnPost(req, res)) return;
         req.url = rewrite(req.url);
         next();
       });
     },
     configurePreviewServer(server) {
-      server.middlewares.use((req, _res, next) => {
+      server.middlewares.use((req, res, next) => {
+        if (redirectReturnPost(req, res)) return;
         req.url = rewrite(req.url);
         next();
       });

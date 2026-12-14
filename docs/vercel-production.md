@@ -11,7 +11,7 @@ Vercel should use:
 - Output directory: `dist`
 - Node.js: 24.x
 
-Production URL: **https://alphateknexus.vercel.app**. Pretty URLs are defined in `vercel.json`: `/admin`, `/employee`, and `/field` serve the matching HTML entry points. `/payment-return` and `/field-paid` serve the client app so Monime can return on HTTPS.
+Production URL: **https://alphateknexus.vercel.app**. Pretty URLs are defined in `vercel.json`: `/admin`, `/employee`, and `/field` serve the matching HTML entry points. `/payment-return` and `/field-paid` serve the client app so Monime can return on HTTPS. Monime sends that return as POST; `middleware.ts` answers with a 303 so the browser loads the page with GET. A POST left on the static file is HTTP 405.
 
 The iOS PWA (Add to Home Screen) only works on this production HTTPS origin in Safari on a real iPhone. It does not work in Chrome, in-app browsers, or localhost.
 
