@@ -9,6 +9,8 @@ import {
 import { supabase } from '../lib/supabase';
 import { startMonimePayment } from '../lib/monime';
 import { describePaymentFailure } from '../lib/paymentFailure';
+import { clearWalletTopupResult, readWalletTopupResult } from '../lib/walletResult';
+import { WalletTopupResult } from './WalletTopupResult';
 import { ReceiptModal } from './ReceiptModal';
 import { WalletSettings } from './WalletSettings';
 import { DisputeModal } from './DisputeModal';
@@ -54,7 +56,7 @@ function formatTime(d: string) {
   return new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 
-function TransactionRow({ t, onReceipt, onDispute }: { t: Transaction; onReceipt?: (t: Transaction) => void; onDispute?: (t: Transaction) => void }) {
+function TransactionRow({ t, onReceipt, onDispute, onSelect }: { t: Transaction; onReceipt?: (t: Transaction) => void; onDispute?: (t: Transaction) => void; onSelect?: (t: Transaction) => void }) {
   const meta = TYPE_META[t.type] ?? TYPE_META.adjustment;
   const Icon = meta.icon;
   const isCredit = Number(t.amount_sle) > 0 && t.status === 'completed';
@@ -66,7 +68,7 @@ function TransactionRow({ t, onReceipt, onDispute }: { t: Transaction; onReceipt
       : 'bg-red-100 text-red-600';
 
   return (
-    <div className="flex items-center gap-3 px-5 py-4 hover:bg-slate-50/80 transition-colors">
+    <div role="button" tabIndex={0} onClick={() => onSelect?.(t)} onKeyDown={(e) => { if (e.key === 'Enter') onSelect?.(t); }} className="flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-slate-50/80 transition-colors">
       <div className={`w-10 h-10 ${meta.bg} rounded-xl flex items-center justify-center flex-shrink-0`}>
         <Icon className={`w-5 h-5 ${meta.color}`} />
       </div>
@@ -99,7 +101,7 @@ function TransactionRow({ t, onReceipt, onDispute }: { t: Transaction; onReceipt
       <div className="flex items-center gap-2 flex-shrink-0">
         {t.status === 'completed' && t.type === 'payment' && onDispute && (
           <button
-            onClick={() => onDispute(t)}
+            onClick={(event) => { event.stopPropagation(); onDispute(t); }}
             className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors"
             title="Report issue"
           >
@@ -108,7 +110,7 @@ function TransactionRow({ t, onReceipt, onDispute }: { t: Transaction; onReceipt
         )}
         {t.status === 'completed' && onReceipt && (
           <button
-            onClick={() => onReceipt(t)}
+            onClick={(event) => { event.stopPropagation(); onReceipt(t); }}
             className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
             title="View receipt"
           >
@@ -131,6 +133,9 @@ function TransactionRow({ t, onReceipt, onDispute }: { t: Transaction; onReceipt
 export function WalletPanel() {
   const { currency, setCurrency, format } = useDisplayCurrency();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [activity, setActivity] = useState<Transaction[]>([]);
+  const [resultRef, setResultRef] = useState(() => readWalletTopupResult());
+  const [selected, setSelected] = useState<Transaction | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -162,7 +167,7 @@ export function WalletPanel() {
     setLoadError('');
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) { setLoading(false); return; }
-    const [{ data, error }, failedRes] = await Promise.all([
+    const [{ data, error }, failedRes, cashRes] = await Promise.all([
       supabase
         .from('wallet_transactions')
         .select('*')
@@ -170,46 +175,68 @@ export function WalletPanel() {
         .order('created_at', { ascending: false }),
       supabase
         .from('monime_payments')
-        .select('id, amount_sle, status, failure_code, failure_reason, reference, created_at')
+        .select('id, amount_sle, status, failure_code, failure_reason, reference, created_at, provider_completed_at, ledger_verified_at')
         .eq('user_id', user.id)
         .eq('purpose', 'wallet_topup')
-        .in('status', ['pending', 'processing', 'failed', 'cancelled', 'expired'])
         .order('created_at', { ascending: false })
         .limit(30),
+      supabase
+        .from('payments')
+        .select('id, amount_sle, status, reference, created_at')
+        .eq('user_id', user.id)
+        .eq('payable_type', 'wallet_topup')
+        .eq('method', 'cash')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false })
+        .limit(10),
     ]);
     if (error) {
       setLoadError('Failed to load wallet. Tap refresh to try again.');
     } else {
-      const walletRows = (data as Transaction[]) || [];
-      const seen = new Set(walletRows.map(t => t.reference).filter(Boolean));
-      const attemptRows: Transaction[] = ((failedRes.data || []) as {
+      const walletRows = ((data as Transaction[]) || []).filter(row => row.status === 'completed');
+      const attempts: Transaction[] = ((failedRes.data || []) as {
         id: string; amount_sle: number; status: string; failure_code: string | null;
         failure_reason: string | null; reference: string; created_at: string;
+        provider_completed_at: string | null; ledger_verified_at: string | null;
       }[])
-        .filter(p => !seen.has(p.reference))
-        .map(p => ({
-          id: p.id,
+        .filter(row => !row.ledger_verified_at && row.status !== 'completed')
+        .map(row => ({
+          id: row.id,
           type: 'topup',
-          amount_sle: Number(p.amount_sle),
+          amount_sle: Number(row.amount_sle),
           balance_after: null,
-          description: p.failure_reason || 'Monime top-up',
+          description: row.provider_completed_at ? 'Still confirming this Monime top-up' : (row.failure_reason || 'Monime top-up'),
           method: 'monime',
-          reference: p.reference,
-          status: p.status,
+          reference: row.reference,
+          status: row.provider_completed_at ? 'processing' : row.status,
           recorded_by: 'monime',
-          created_at: p.created_at,
-          failure_code: p.failure_code,
+          created_at: row.created_at,
+          failure_code: row.failure_code,
         }));
-      setTransactions(
-        [...walletRows, ...attemptRows].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)),
-      );
+      const cashWaits: Transaction[] = ((cashRes.data || []) as { id: string; amount_sle: number; status: string; reference: string | null; created_at: string }[])
+        .map(row => ({
+          id: row.id, type: 'topup', amount_sle: Number(row.amount_sle), balance_after: null,
+          description: 'Waiting for cash confirmation', method: 'cash', reference: row.reference,
+          status: 'pending', recorded_by: 'cash', created_at: row.created_at,
+        }));
+      setTransactions(walletRows);
+      setActivity([...attempts, ...cashWaits].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)));
     }
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    loadTransactions();
+    const open = (ref?: string) => {
+      const next = ref || readWalletTopupResult();
+      if (next) setResultRef(next);
+    };
+    const onResult = (event: Event) => open((event as CustomEvent<string>).detail);
+    window.addEventListener('atn-wallet-topup-result', onResult);
+    return () => window.removeEventListener('atn-wallet-topup-result', onResult);
+  }, []);
 
+  useEffect(() => {
+    loadTransactions();
     // Realtime: auto-refresh when wallet transactions are inserted or updated
     const channel = supabase
       .channel('wallet-transactions-realtime')
@@ -362,6 +389,12 @@ export function WalletPanel() {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Please sign in to top up your wallet.');
+      const openCheckout = activity.find(row => row.method === 'monime' && row.status === 'pending' && row.reference && Math.round(row.amount_sle * 100) === Math.round(amt * 100));
+      if (method === 'monime' && openCheckout?.reference) {
+        setResultRef(openCheckout.reference);
+        setPayState('idle');
+        return;
+      }
       if (method === 'cash') {
         const { error: payErr } = await supabase.from('payments').insert({
           user_id: user.id,
@@ -644,11 +677,25 @@ export function WalletPanel() {
         ) : (
           <div className="divide-y divide-slate-50 max-h-[400px] overflow-y-auto">
             {filteredTransactions.map(t => (
-              <TransactionRow key={t.id} t={t} onReceipt={(tx) => { setReceiptRef(tx.reference || `wt-${tx.id}`); setShowReceipt(true); }} onDispute={(tx) => setDisputeTransaction(tx)} />
+              <TransactionRow key={t.id} t={t} onSelect={setSelected} onReceipt={(tx) => { setReceiptRef(tx.reference || `wt-${tx.id}`); setShowReceipt(true); }} onDispute={(tx) => setDisputeTransaction(tx)} />
             ))}
           </div>
         )}
       </div>
+
+      {activity.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100">
+            <h3 className="font-semibold text-slate-800 text-sm">Checkout activity</h3>
+            <p className="text-xs text-slate-500 mt-1">Pending, cancelled, and unconfirmed top-ups. These are not part of your balance.</p>
+          </div>
+          <div className="divide-y divide-slate-50">
+            {activity.map(t => (
+              <TransactionRow key={t.id} t={t} onSelect={(row) => row.reference && row.method === 'monime' ? setResultRef(row.reference) : setSelected(row)} />
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Delete Confirmation Modal */}
       {showDeleteConfirm && (
@@ -682,6 +729,44 @@ export function WalletPanel() {
             </div>
           </div>
         </div>
+        </Portal>
+      )}
+
+      {resultRef && (
+        <Portal>
+          <div className="fixed inset-0 z-[210] flex items-end sm:items-center justify-center bg-black/40 px-0 sm:px-4">
+            <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl">
+              <WalletTopupResult reference={resultRef} balanceAfter={availableBalance} onDone={() => { clearWalletTopupResult(); setResultRef(''); void loadTransactions(); }} />
+            </div>
+          </div>
+        </Portal>
+      )}
+
+      {selected && (
+        <Portal>
+          <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center bg-black/40 px-0 sm:px-4" onClick={() => setSelected(null)}>
+            <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <h2 className="text-lg font-bold text-slate-900">{TYPE_META[selected.type]?.label || 'Transaction'}</h2>
+              <p className="mt-2 text-2xl font-bold text-slate-900">{fmtMoney(Number(selected.amount_sle))}</p>
+              <dl className="mt-4 space-y-2 text-sm text-slate-700">
+                <div className="flex justify-between gap-3"><dt>Status</dt><dd className="font-semibold capitalize">{selected.status}</dd></div>
+                <div className="flex justify-between gap-3"><dt>Date</dt><dd>{formatDate(selected.created_at)} {formatTime(selected.created_at)}</dd></div>
+                <div className="flex justify-between gap-3"><dt>Method</dt><dd className="capitalize">{selected.method || 'Wallet'}</dd></div>
+                {selected.balance_after != null && <div className="flex justify-between gap-3"><dt>Balance after</dt><dd>{fmtMoney(Number(selected.balance_after))}</dd></div>}
+                {selected.reference && <div className="flex justify-between gap-3"><dt>Reference</dt><dd className="break-all font-mono text-xs">{selected.reference}</dd></div>}
+              </dl>
+              <p className="mt-3 text-sm text-slate-600">{selected.description}</p>
+              <div className="mt-5 grid gap-2">
+                {selected.status === 'completed' && selected.reference && (
+                  <button type="button" className="min-h-11 rounded-xl border border-slate-200 text-sm font-semibold" onClick={() => { setReceiptRef(selected.reference || ''); setShowReceipt(true); setSelected(null); }}>View receipt</button>
+                )}
+                {selected.method === 'monime' && selected.reference && selected.status !== 'completed' && (
+                  <button type="button" className="min-h-11 rounded-xl bg-emerald-700 text-sm font-semibold text-white" onClick={() => { setResultRef(selected.reference || ''); setSelected(null); }}>Check this payment</button>
+                )}
+                <button type="button" className="min-h-11 rounded-xl bg-slate-900 text-sm font-semibold text-white" onClick={() => setSelected(null)}>Done</button>
+              </div>
+            </div>
+          </div>
         </Portal>
       )}
 
@@ -807,6 +892,15 @@ export function WalletPanel() {
                       </span>
                     </div>
                   )}
+                  {Number(amount) >= 5 && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                      <p>Current balance {fmtMoney(availableBalance)}</p>
+                      <p className="mt-1 font-semibold text-slate-900">Balance after a successful top-up {fmtMoney(availableBalance + Number(amount))}</p>
+                      {activity.some(row => row.method === 'monime' && row.status === 'pending' && Math.round(row.amount_sle * 100) === Math.round(Number(amount) * 100)) && (
+                        <p className="mt-2 text-xs text-amber-800">This amount already has an open checkout. Pay continues that checkout.</p>
+                      )}
+                    </div>
+                  )}
                   <button
                     onClick={() => { void handleStartPayment(); }}
                     className={`w-full py-4 text-white font-semibold rounded-xl transition-all flex items-center justify-center gap-2 active:scale-[0.98] shadow-lg ${
@@ -817,7 +911,9 @@ export function WalletPanel() {
                   >
                     {topupMethod === 'cash'
                       ? <><Banknote className="w-5 h-5" /> Request Cash Top-Up</>
-                      : <><CreditCard className="w-5 h-5" /> Pay with Monime</>}
+                      : activity.some(row => row.method === 'monime' && row.status === 'pending' && Math.round(row.amount_sle * 100) === Math.round(Number(amount) * 100))
+                        ? <><CreditCard className="w-5 h-5" /> Continue checkout</>
+                        : <><CreditCard className="w-5 h-5" /> Pay with Monime</>}
                   </button>
                 </div>
               </>
@@ -849,7 +945,7 @@ export function WalletPanel() {
                 <div className="w-20 h-20 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-6">
                   <Banknote className="w-10 h-10 text-amber-600" />
                 </div>
-                <h1 className="text-2xl font-bold text-slate-900 mb-2">Cash Top-Up Requested</h1>
+                <h1 className="text-2xl font-bold text-slate-900 mb-2">Waiting for confirmation</h1>
                 <p className="text-sm text-slate-500 leading-relaxed mb-4">
                   Your request for <span className="font-semibold text-slate-800">SLE {parseFloat(amount || '0').toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> has been logged.
                   Bring the cash to our office or hand it to a field agent. Your wallet will be credited once an admin confirms receipt.

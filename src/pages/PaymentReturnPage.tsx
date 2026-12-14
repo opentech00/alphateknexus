@@ -8,6 +8,7 @@ import {
 import { shouldOpenCreatedCheckout, shouldReturnToWallet, verifiedOutcome, WALLET_REDIRECT_SECONDS, type MonimeStatus } from '../lib/monimeOutcome';
 import { paymentReturnHref, receiptHref } from '../lib/paymentReturn';
 import { reconcileWalletTopupOrder } from '../lib/walletTopupOrder';
+import { rememberWalletTopupResult } from '../lib/walletResult';
 import { useFeatureFlags } from '../hooks/useFeatureFlags';
 
 const button = 'min-h-[48px] rounded-xl px-5 py-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:opacity-60';
@@ -92,7 +93,12 @@ export function PaymentReturnPage({ reference, userId, onNavigate }: {
     clearMonimeReturn(current.current);
     onNavigate(page);
   }, [onNavigate]);
-  const goToPayments = useCallback(() => leave('payments'), [leave]);
+  const goToPayments = useCallback(() => {
+    if ((result?.purpose ?? stored?.purpose) === 'wallet_topup' && current.current) {
+      rememberWalletTopupResult(current.current);
+    }
+    leave(wallet_enabled ? 'payments' : 'payments');
+  }, [leave, result?.purpose, stored?.purpose, wallet_enabled]);
 
   useEffect(() => {
     if (!autoRoute) return;
