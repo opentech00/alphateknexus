@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Search, ChevronRight,
   ArrowRight, RefreshCw, UserCircle, ChevronDown, MapPin, Calendar,
-  Wallet, FileText, Inbox, Clock,
+  Clock,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
@@ -162,6 +162,7 @@ export function MobileHome({ onNavigate, onSelectService, onOpenBooking }: Props
   const [category, setCategory] = useState<(typeof CATALOG_CATEGORIES)[number]>('All');
   const [detailService, setDetailService] = useState<Service | null>(null);
   const [showFloatHeader, setShowFloatHeader] = useState(false);
+  const [showDueNotice, setShowDueNotice] = useState(true);
 
   const fetchBookings = useCallback(async () => {
     const { data } = await supabase
@@ -174,6 +175,11 @@ export function MobileHome({ onNavigate, onSelectService, onOpenBooking }: Props
   }, []);
 
   useEffect(() => { fetchBookings(); }, [fetchBookings]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShowDueNotice(false), 8000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const handleRefresh = useCallback(async () => {
     vibrate('light');
@@ -346,28 +352,8 @@ export function MobileHome({ onNavigate, onSelectService, onOpenBooking }: Props
           </section>
         )}
 
-        <DueInvoicesBanner onOpen={() => onNavigate('billing')} />
+        {showDueNotice && <DueInvoicesBanner onOpen={() => onNavigate('billing')} />}
         <SmartSortHomeCard onNavigate={onNavigate} />
-
-        <div className="grid grid-cols-3 gap-2.5 motion-safe:animate-[fadeInUp_0.45s_ease-out_0.05s_both]">
-          {([
-            ['payments', 'Payments', Wallet, 'bg-emerald-50 text-emerald-700'],
-            ['quotes', 'Quotes', FileText, 'bg-blue-50 text-blue-700'],
-            ['support', 'Inbox', Inbox, 'bg-amber-50 text-amber-700'],
-          ] as const).map(([id, label, Icon, tone]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => { vibrate('light'); onNavigate(id); }}
-              className="min-h-[76px] rounded-2xl bg-white border border-slate-200/80 px-2 py-3 text-center shadow-sm active:scale-[0.98] transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-            >
-              <span className={`mx-auto mb-1.5 flex h-9 w-9 items-center justify-center rounded-xl ${tone}`}>
-                <Icon className="w-4 h-4" />
-              </span>
-              <span className="block text-[13px] font-semibold text-slate-800">{label}</span>
-            </button>
-          ))}
-        </div>
       </div>
 
       <div className="px-4 sm:px-5 mt-4 mb-3 motion-safe:animate-[fadeInUp_0.4s_ease-out_0.1s_both]">

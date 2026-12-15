@@ -116,14 +116,12 @@ function ClientShell({
   if (compact) {
     return (
       <div
-        className={`app-viewport bg-slate-50 ${
-          mobileOverflow === 'hidden' ? 'overflow-hidden' : 'overflow-y-auto'
-        }`}
+        className="app-viewport bg-slate-50 overflow-hidden"
       >
         <div className="flex-shrink-0 safe-area-pt">
           <PortalCautionStack {...cautionProps} />
         </div>
-        <div className="flex-1 min-h-0 relative">{mobile}</div>
+        <div className={`flex-1 min-h-0 relative ${mobileOverflow === 'hidden' ? 'overflow-hidden' : 'overflow-y-auto overscroll-y-contain mobile-scroll'}`}>{mobile}</div>
         <IdleWarningWrapper />
         <FailedLoginBanner />
       </div>
