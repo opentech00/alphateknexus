@@ -9,7 +9,7 @@ export default defineConfig({
     baseURL: origin,
     serviceWorkers: 'block',
     trace: 'retain-on-failure',
-    launchOptions: { args: ['--host-resolver-rules=MAP alphateknexus.vercel.app ~NOTFOUND'] },
+    launchOptions: { args: ['--host-resolver-rules=MAP www.alphateknexus.com ~NOTFOUND'] },
   },
   projects: [
     { name: 'desktop-web', use: { ...devices['Desktop Chrome'] } },

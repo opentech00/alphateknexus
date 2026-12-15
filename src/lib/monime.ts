@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { emitCheckoutOpen, openPaymentReturnInPlace } from './checkoutBridge';
-import { PRODUCTION_HTTPS_ORIGIN } from './site';
+import { isProductionOrigin } from './site';
 import { shouldKeepCheckoutShell } from './pwa';
 import { supabase } from './supabase';
 import { isCompactViewport } from './viewport';
@@ -139,7 +139,7 @@ async function requestCheckout(body: Record<string, unknown>, fallbackReference?
 }
 
 export function openMonimeCheckout(url: string, reference: string, stayInApp = false) {
-  const onLiveProduction = window.location.origin === PRODUCTION_HTTPS_ORIGIN;
+  const onLiveProduction = isProductionOrigin(window.location.origin);
   // Stay on the page that is already working. A phone, an installed app, or any
   // non-production origin must not be sent to the production cancel URL.
   const keepShell = Capacitor.isNativePlatform()

@@ -212,7 +212,7 @@ async function sendPushV1(
   };
 
   if (platform === "web") {
-    const appUrl = (Deno.env.get("APP_URL") || "https://alphateknexus.vercel.app").replace(/\/$/, "");
+    const appUrl = (Deno.env.get("APP_URL") || "https://www.alphateknexus.com").replace(/\/$/, "");
     const rawLink = String(metadata.link || "/");
     const link = rawLink.startsWith("http")
       ? rawLink
@@ -376,7 +376,7 @@ function buildEmailHtml(
   ctaLink?: string,
   marketing = false,
 ): string {
-  const appUrl = (Deno.env.get("APP_URL") || "https://alphateknexus.vercel.app").replace(/\/$/, "");
+  const appUrl = (Deno.env.get("APP_URL") || "https://www.alphateknexus.com").replace(/\/$/, "");
   const safeTitle = escapeHtml(title);
   const safeBody = escapeHtml(body).replace(/\n/g, "<br>");
   const safeSubtitle = escapeHtml(subtitle);
@@ -429,7 +429,7 @@ function buildEmailText(
   ctaLink?: string,
   marketing = false,
 ): string {
-  const appUrl = (Deno.env.get("APP_URL") || "https://alphateknexus.vercel.app").replace(/\/$/, "");
+  const appUrl = (Deno.env.get("APP_URL") || "https://www.alphateknexus.com").replace(/\/$/, "");
   const href = ctaLink
     ? (ctaLink.startsWith("http") ? ctaLink : `${appUrl}${ctaLink.startsWith("/") ? "" : "/"}${ctaLink}`)
     : "";

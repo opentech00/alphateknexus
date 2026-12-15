@@ -1,4 +1,4 @@
-import { PRODUCTION_HTTPS_ORIGIN } from './site';
+import { PRODUCTION_ORIGINS } from './site';
 import { parsePaymentReturnLocation, paymentReturnHref, type PaymentReturnLink } from './paymentReturn';
 
 export const CHECKOUT_RETURN_MESSAGE = 'atn-monime-return';
@@ -20,7 +20,7 @@ export type CheckoutReturnMessage = {
 };
 
 export function allowedCheckoutOrigins(): string[] {
-  const origins = new Set<string>([PRODUCTION_HTTPS_ORIGIN]);
+  const origins = new Set<string>(PRODUCTION_ORIGINS);
   if (typeof window !== 'undefined' && window.location.origin) {
     origins.add(window.location.origin);
   }

@@ -110,7 +110,7 @@ async function sendResend(rt: EmailRuntime, payload: EmailPayload): Promise<{ ok
       text: payload.text || payload.subject,
       ...(payload.marketing ? {
         headers: {
-          "List-Unsubscribe": `<${(Deno.env.get("APP_URL") || "https://alphateknexus.vercel.app").replace(/\/$/, "")}/?page=account>`,
+          "List-Unsubscribe": `<${(Deno.env.get("APP_URL") || "https://www.alphateknexus.com").replace(/\/$/, "")}/?page=account>`,
         },
       } : {}),
     }),

@@ -5,7 +5,7 @@ const receiptId = '9c557e22-e01c-4fa2-84ef-de00ea279126';
 const invoiceId = '4efc6d63-20cf-4fc7-a555-fd69fc592501';
 const checkoutHost = 'https://checkout.monime.invalid';
 const apiHost = 'https://payment-test.supabase.invalid';
-const productionOrigin = 'https://alphateknexus.vercel.app';
+const productionOrigin = 'https://www.alphateknexus.com';
 const user = {
   id: userId, aud: 'authenticated', role: 'authenticated', email: 'customer@example.invalid',
   app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z',
