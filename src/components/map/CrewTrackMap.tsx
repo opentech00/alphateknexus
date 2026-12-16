@@ -4,6 +4,7 @@ import { Loader2, Navigation, Radio } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { MapShell, MapUnavailable } from './MapShell';
 import { getMapboxToken } from '../../lib/mapbox';
+import { readSharedTrackingLocation, subscribeSharedTrackingLocation, type SharedTrackingLocation } from '../../lib/shareTrackingLocation';
 
 interface CrewFix {
   available: boolean;
@@ -39,6 +40,9 @@ export function CrewTrackMap({ bookingId }: { bookingId: string }) {
   const mapRef = useRef<MapRef>(null);
   const [fix, setFix] = useState<CrewFix | null>(null);
   const [loading, setLoading] = useState(true);
+  const [clientFix, setClientFix] = useState<SharedTrackingLocation | null>(() => readSharedTrackingLocation());
+
+  useEffect(() => subscribeSharedTrackingLocation(setClientFix), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,11 +75,19 @@ export function CrewTrackMap({ bookingId }: { bookingId: string }) {
     });
   }, [fix?.latitude, fix?.longitude]);
 
+  const mapPoint = fix?.latitude && fix?.longitude
+    ? { longitude: fix.longitude, latitude: fix.latitude }
+    : clientFix
+      ? { longitude: clientFix.longitude, latitude: clientFix.latitude }
+      : null;
+
   const status = nearby
     ? 'Your crew is nearby'
     : fix?.available
       ? `${fix.crew_name || 'Your crew'} is on the way`
-      : 'Live location will appear once the crew is moving';
+      : clientFix
+        ? 'Your location is on the map. The crew appears when they start moving.'
+        : 'Live location will appear once the crew is moving';
 
   return (
     <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden motion-safe:animate-[fadeInUp_0.4s_ease]" aria-labelledby="crew-track-heading">
@@ -88,6 +100,7 @@ export function CrewTrackMap({ bookingId }: { bookingId: string }) {
           <p className="text-xs text-slate-500 mt-0.5" aria-live="polite">
             {loading ? 'Checking location…' : ageLabel(fix?.recorded_at)}
             {fix?.eta_minutes ? ` · about ${fix.eta_minutes} min` : ''}
+            {clientFix?.address ? ` · ${clientFix.address}` : ''}
           </p>
         </div>
         {fix?.available && (
@@ -103,26 +116,33 @@ export function CrewTrackMap({ bookingId }: { bookingId: string }) {
         </div>
       ) : !getMapboxToken() ? (
         <div className="p-4"><MapUnavailable height={220} /></div>
-      ) : !fix?.latitude || !fix.longitude ? (
+      ) : !mapPoint ? (
         <div className="h-40 flex items-center justify-center px-6 text-center text-sm text-slate-500">
           {fix?.reason === 'unassigned'
             ? 'A crew has not been assigned to this booking yet.'
-            : 'The crew has not shared a location yet. This updates automatically.'}
+            : 'Share your location from Track, or wait until the crew starts moving.'}
         </div>
       ) : (
         <MapShell
           mapRef={mapRef}
           height={260}
-          initialViewState={{ longitude: fix.longitude, latitude: fix.latitude, zoom: 13 }}
+          initialViewState={{ longitude: mapPoint.longitude, latitude: mapPoint.latitude, zoom: 13 }}
           className="rounded-none border-0"
         >
-          <Marker longitude={fix.longitude} latitude={fix.latitude} anchor="center">
-            <span className="relative flex h-4 w-4" aria-label="Crew location">
-              <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-70" />
-              <span className="relative inline-flex h-4 w-4 rounded-full bg-emerald-600 ring-2 ring-white" />
-            </span>
-          </Marker>
-          {fix.site_latitude && fix.site_longitude && (
+          {fix?.latitude && fix.longitude && (
+            <Marker longitude={fix.longitude} latitude={fix.latitude} anchor="center">
+              <span className="relative flex h-4 w-4" aria-label="Crew location">
+                <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-70" />
+                <span className="relative inline-flex h-4 w-4 rounded-full bg-emerald-600 ring-2 ring-white" />
+              </span>
+            </Marker>
+          )}
+          {clientFix && (
+            <Marker longitude={clientFix.longitude} latitude={clientFix.latitude} anchor="center">
+              <span className="inline-flex h-4 w-4 rounded-full bg-blue-600 ring-2 ring-white" aria-label="Your location" />
+            </Marker>
+          )}
+          {fix?.site_latitude && fix.site_longitude && (
             <Marker longitude={fix.site_longitude} latitude={fix.site_latitude} anchor="bottom" color="#0f172a" />
           )}
         </MapShell>

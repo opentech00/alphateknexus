@@ -10,6 +10,7 @@ import { DocumentUpload } from '../DocumentUpload';
 import { ReviewModal } from '../ReviewModal';
 import { BookingTracker } from '../BookingTracker';
 import { CrewTrackMap } from '../map/CrewTrackMap';
+import { shareLocationForTracking } from '../../lib/shareTrackingLocation';
 import { SubscriptionLifecycle } from '../SubscriptionLifecycle';
 import { startMonimePayment } from '../../lib/monime';
 import { toast } from '../toast/toast';
@@ -303,8 +304,10 @@ export function MobileBookingsPage({ onNavigate, onRebook, initialExpandId, focu
 
   const toggleExpand = (id: string) => {
     vibrate('light');
-    setExpandedBooking(expandedBooking === id ? null : id);
+    const opening = expandedBooking !== id;
+    setExpandedBooking(opening ? id : null);
     setActiveSubTab('tracker');
+    if (opening) void shareLocationForTracking().catch(() => undefined);
   };
 
   const activeCount = bookings.filter((b) => ACTIVE_STATUSES.includes(b.status)).length;

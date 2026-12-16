@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
+import { shareLocationForTracking } from '../../lib/shareTrackingLocation';
 import type { Service } from '../../types';
 import { ServiceDetailModal } from '../ServiceDetailModal';
 import { useAppLogo } from '../../lib/media';
@@ -323,7 +324,13 @@ export function MobileHome({ onNavigate, onSelectService, onOpenBooking }: Props
             <div className="mt-3 flex gap-2">
               <button
                 type="button"
-                onClick={() => { vibrate('light'); onOpenBooking(nowBooking.id); }}
+                onClick={() => {
+                  vibrate('light');
+                  if (nowBooking.status === 'in_progress' || nowBooking.status === 'confirmed') {
+                    void shareLocationForTracking().catch(() => undefined);
+                  }
+                  onOpenBooking(nowBooking.id);
+                }}
                 className="flex-1 min-h-[44px] rounded-xl bg-[#173362] text-white text-sm font-semibold"
               >
                 {nowBooking.status === 'in_progress' ? 'Track job' : 'Open booking'}

@@ -132,6 +132,7 @@ export default defineConfig({
     }),
   ],
   appType: 'mpa',
+  envPrefix: ['VITE_', 'MAPBOX_'],
   build: {
     target: ['es2020', 'safari14'],
     cssTarget: 'safari14',

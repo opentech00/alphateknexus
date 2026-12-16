@@ -17,6 +17,7 @@ import { BookingTrackingPage } from '../components/BookingTrackingPage';
 import { CancelDeleteBookingModal } from '../components/CancelDeleteBookingModal';
 import { BookingPayNowModal } from '../components/BookingPayNowModal';
 import { FailedPaymentNote } from '../components/FailedPaymentNote';
+import { shareLocationForTracking } from '../lib/shareTrackingLocation';
 import { loadLatestFailedMonime, failureCopy, type FailedPaymentAttempt } from '../lib/paymentAttempts';
 import { bookingDepositAmount, bookingDueAmount, bookingNeedsPayment } from '../lib/bookingPay';
 import { useFeatureFlags } from '../hooks/useFeatureFlags';
@@ -532,7 +533,10 @@ export function BookingsPage({ onNavigate, onRebook, initialExpandId }: Bookings
                   onRebook={onRebook}
                   onCancelDelete={(b) => setCancelDeleteModal({ bookingId: b.id, status: b.status, serviceName: b.services.name })}
                   onReview={(b) => setReviewModal({ bookingId: b.id, serviceId: b.service_id, serviceName: b.services.name })}
-                  onTrack={(id) => setTrackingBookingId(id)}
+                  onTrack={async (id) => {
+                    try { await shareLocationForTracking(); } catch { /* tracking still opens */ }
+                    setTrackingBookingId(id);
+                  }}
                   onPayNow={(b) => setPayBooking(b)}
                   hasReview={reviewedBookings.has(selectedBooking.id)}
                   detailTab={detailTab}

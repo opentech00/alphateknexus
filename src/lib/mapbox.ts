@@ -26,7 +26,7 @@ export const MAP_DEFAULT_CENTER = {
 } as const;
 
 export function getMapboxToken(): string {
-  return (import.meta.env.VITE_MAPBOX_ACCESS_TOKEN || '').trim();
+  return (import.meta.env.MAPBOX_ACCESS_TOKEN || import.meta.env.VITE_MAPBOX_ACCESS_TOKEN || '').trim();
 }
 
 export function isMapboxEnabled(): boolean {

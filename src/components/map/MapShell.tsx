@@ -23,7 +23,7 @@ interface MapShellProps {
   showNav?: boolean;
 }
 
-export function MapUnavailable({ height = 180, message = 'Add VITE_MAPBOX_ACCESS_TOKEN to enable live maps.' }: {
+export function MapUnavailable({ height = 180, message = 'Add MAPBOX_ACCESS_TOKEN to enable live maps.' }: {
   height?: number | string;
   message?: string;
 }) {

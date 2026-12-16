@@ -23,13 +23,13 @@ Set these in the Vercel project (**Settings → Environment Variables**), for Pr
 |------|---------|
 | `VITE_SUPABASE_URL` | Supabase project URL |
 | `VITE_SUPABASE_ANON_KEY` | Supabase anon/public key |
-| `VITE_MAPBOX_ACCESS_TOKEN` | Mapbox public token (`pk.`) for maps |
+| `MAPBOX_ACCESS_TOKEN` | Mapbox public token (`pk.`) for live map tiles. The app also accepts `VITE_MAPBOX_ACCESS_TOKEN`. |
 
-`VITE_*` values are baked into the client bundle at build time. After changing them, trigger a new deploy.
+`VITE_*` and `MAPBOX_ACCESS_TOKEN` are baked into the client bundle at build time. After changing them, trigger a new deploy. Use a public `pk.` token on Vercel. Do not put a secret `sk.` token in this variable.
 
 **Do not** add `SUPABASE_SERVICE_ROLE_KEY`, `PHONE_OTP_PEPPER`, `MESSAGING_SECRETS_KEY`, `RESEND_API_KEY`, Twilio keys, or any other server secret to Vercel. This frontend must never ship those values. Mail/SMS keys are saved encrypted from Admin → Settings → Messaging, or as Supabase Edge Function secrets.
 
-Mapbox geocoding/directions use the `MAPBOX_ACCESS_TOKEN` **Supabase Edge Function secret**, not a Vercel variable.
+Mapbox address search and driving directions use the `MAPBOX_ACCESS_TOKEN` **Supabase Edge Function secret**. That secret stays on Supabase. The Vercel value with the same name is only the public map token.
 
 ## Database migrations
 

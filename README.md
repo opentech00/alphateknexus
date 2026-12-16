@@ -45,7 +45,7 @@ Create a local `.env` from `.env.example`. Required client variables:
 
 - `VITE_SUPABASE_URL` — your Supabase project URL
 - `VITE_SUPABASE_ANON_KEY` — your Supabase anonymous/publishable key
-- `VITE_MAPBOX_ACCESS_TOKEN` — Mapbox public token (`pk.`). Restrict it by URL in the Mapbox dashboard. Also set `MAPBOX_ACCESS_TOKEN` as a Supabase Edge Function secret so address search and driving directions use Mapbox.
+- `MAPBOX_ACCESS_TOKEN` — Mapbox public token (`pk.`) for live maps. Restrict it by URL in the Mapbox dashboard. `VITE_MAPBOX_ACCESS_TOKEN` is still accepted. Address search and driving directions use a separate `MAPBOX_ACCESS_TOKEN` Supabase Edge Function secret.
 
 Never put `SUPABASE_SERVICE_ROLE_KEY` or Monime secrets in Vercel or any `VITE_*` variable.
 
@@ -97,7 +97,7 @@ The Android app is the Capacitor shell around this web build. Package id: `com.a
 3. **Put production client env in `.env` before any Android build.** Vite bakes these into the app:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
-   - `VITE_MAPBOX_ACCESS_TOKEN`
+   - `MAPBOX_ACCESS_TOKEN`
 
    Never put `SUPABASE_SERVICE_ROLE_KEY` in `.env` or any `VITE_*` variable.
 
