@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { ShieldCheck, Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { AdminNotificationsProvider } from './contexts/AdminNotificationsContext';
@@ -56,6 +56,7 @@ import { AdminSessionsPage } from './pages/AdminSessionsPage';
 import { TaskDelegationPage } from './pages/TaskDelegationPage';
 import { MediaLibraryPage } from './pages/MediaLibraryPage';
 import { AdminOperationsProvider } from './contexts/AdminOperationsContext';
+import { openAdminMessage, registerAdminMessageFocus, useAdminMessageAlerts } from './lib/adminMessageAlert';
 import { FinancePrivacyProvider } from '../contexts/FinancePrivacyContext';
 import { PortalCautionStack } from '../components/CautionBanner';
 import { usePortalSettings } from '../hooks/usePortalSettings';
@@ -74,13 +75,33 @@ function AdminIdleWarning() {
 
 function AdminContent() {
   const [currentPage, setCurrentPage] = useState('overview');
+  const [messageFocus, setMessageFocus] = useState<{ bookingId: string; token: number } | null>(null);
   const { user, isAdmin, loading, needs2FA, pending2FAEmail, pending2FAPassword, clear2FA, signOut, hasAdminPermission, isSuperAdmin } = useAuth();
   const portal = usePortalSettings();
+  useAdminMessageAlerts(Boolean(user && isAdmin));
+
+  const openMessage = useCallback((bookingId: string) => {
+    setMessageFocus({ bookingId, token: Date.now() });
+    setCurrentPage('messages');
+  }, []);
+
+  useEffect(() => registerAdminMessageFocus(openMessage), [openMessage]);
 
   useEffect(() => {
     return registerToastNotificationOpener((n) => {
-      setCurrentPage(destinationForAdminNotification(n));
+      const page = destinationForAdminNotification(n);
+      if (page === 'messages' && n.booking_id) openAdminMessage(n.booking_id);
+      else setCurrentPage(page);
     });
+  }, []);
+
+  useEffect(() => {
+    const onTap = (event: Event) => {
+      const detail = (event as CustomEvent<{ screen?: string; bookingId?: string }>).detail;
+      if (detail?.screen === 'admin-messages' && detail.bookingId) openAdminMessage(detail.bookingId);
+    };
+    window.addEventListener('app-notification-tap', onTap);
+    return () => window.removeEventListener('app-notification-tap', onTap);
   }, []);
 
   useEffect(() => {
@@ -155,7 +176,12 @@ function AdminContent() {
       case 'bookings':
         return <BookingsManagementPage />;
       case 'messages':
-        return <MessagesPage />;
+        return (
+          <MessagesPage
+            focusBookingId={messageFocus?.bookingId || null}
+            focusToken={messageFocus?.token || 0}
+          />
+        );
       case 'support':
         return <AdminSupportPage />;
       case 'clients':

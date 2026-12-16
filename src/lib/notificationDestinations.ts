@@ -29,8 +29,9 @@ export function destinationForAdminNotification(n: IncomingNotification): string
     return SLUG_TO_ADMIN_PAGE[n.service_slug];
   }
   switch (n.type) {
-    case 'booking_update':
     case 'message':
+      return 'messages';
+    case 'booking_update':
     case 'review_prompt':
       return 'bookings';
     case 'payment':

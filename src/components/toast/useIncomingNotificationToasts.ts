@@ -4,6 +4,7 @@ import { showBrowserNotification } from '../../lib/pushNotifications';
 import {
   isIncomingToastSuppressed,
   openIncomingNotification,
+  shouldSkipIncomingMessageToast,
   toast,
   type IncomingNotification,
 } from './toast';
@@ -35,6 +36,7 @@ export function useIncomingNotificationToasts(enabled = true) {
 
             const actorId = n.metadata && typeof n.metadata.actor_id === 'string' ? n.metadata.actor_id : null;
             if (actorId && actorId === user.id) return;
+            if (shouldSkipIncomingMessageToast(n.type)) return;
             if (isIncomingToastSuppressed()) return;
 
             toast.info({

@@ -1,10 +1,15 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
 import { markBookingMessagesRead, openSupportTicketFromBooking } from '../../lib/bookingThread';
 import { openDocument } from '../../lib/storageUrls';
 import { SignedImage } from '../../components/SignedImage';
 import { PageHeader, StatCard, Card, EmptyState, Spinner, ErrorBanner } from '../components/ui';
 import { useAdminOperations } from '../contexts/AdminOperationsContext';
+import {
+  adminMessageSoundEnabled,
+  setActiveAdminConversation,
+  setAdminMessageSoundEnabled,
+} from '../lib/adminMessageAlert';
 import {
   MessageSquare, Filter, Search, Send, Inbox, Tag, AlertCircle,
   CheckCircle2, Clock, Zap, DollarSign, Calendar, Briefcase,
@@ -58,7 +63,15 @@ function HelpCircle(props: any) {
   return <MessageSquare {...props} />;
 }
 
-export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
+export function MessagesPage({
+  embedded = false,
+  focusBookingId = null,
+  focusToken = 0,
+}: {
+  embedded?: boolean;
+  focusBookingId?: string | null;
+  focusToken?: number;
+}) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -68,42 +81,10 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(adminMessageSoundEnabled);
   const [updateCategory, setUpdateCategory] = useState<string>('');
   const [updatePriority, setUpdatePriority] = useState<string>('');
-  const lastMessageIdsRef = useRef<Set<string>>(new Set());
-  const audioContextRef = useRef<AudioContext | null>(null);
   const { refresh: refreshUnreadCount } = useAdminOperations();
-
-  const playNotificationSound = useCallback(() => {
-    if (!soundEnabled) return;
-    try {
-      if (!audioContextRef.current) {
-        audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
-      }
-      const ctx = audioContextRef.current;
-      if (ctx.state === 'suspended') ctx.resume();
-
-      const now = ctx.currentTime;
-      // Two-tone chime
-      [880, 1320].forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.value = freq;
-        osc.type = 'sine';
-        const start = now + i * 0.12;
-        gain.gain.setValueAtTime(0, start);
-        gain.gain.linearRampToValueAtTime(0.15, start + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.25);
-        osc.start(start);
-        osc.stop(start + 0.3);
-      });
-    } catch {
-      // AudioContext not available
-    }
-  }, [soundEnabled]);
 
   const loadMessages = useCallback(async () => {
     try {
@@ -122,16 +103,6 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
         ? await supabase.from('message_reads').select('message_id').eq('user_id', user.id).in('message_id', ids)
         : { data: [] };
       const readIds = new Set((reads || []).map((row: { message_id: string }) => row.message_id));
-
-      // Detect new incoming messages for sound
-      const currentIds = new Set(messages.map(m => m.id));
-      const newIncoming = messages.filter(m =>
-        !m.is_admin && !lastMessageIdsRef.current.has(m.id)
-      );
-      if (lastMessageIdsRef.current.size > 0 && newIncoming.length > 0) {
-        playNotificationSound();
-      }
-      lastMessageIdsRef.current = currentIds;
 
       // Group by booking_id
       const convMap = new Map<string, Conversation>();
@@ -170,9 +141,18 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
     } finally {
       setLoading(false);
     }
-  }, [playNotificationSound]);
+  }, []);
 
   useEffect(() => { loadMessages(); }, [loadMessages]);
+
+  useEffect(() => {
+    if (focusBookingId) setSelectedBookingId(focusBookingId);
+  }, [focusBookingId, focusToken]);
+
+  useEffect(() => {
+    setActiveAdminConversation(selectedBookingId);
+    return () => setActiveAdminConversation(null);
+  }, [selectedBookingId]);
 
   useEffect(() => {
     if (!selectedBookingId) return;
@@ -272,7 +252,11 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
         icon={MessageSquare}
         actions={
           <button
-            onClick={() => setSoundEnabled(!soundEnabled)}
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              setAdminMessageSoundEnabled(next);
+            }}
             className={`flex items-center gap-2 px-3 py-2 text-sm font-semibold rounded-xl transition-colors ${
               soundEnabled ? 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
             }`}

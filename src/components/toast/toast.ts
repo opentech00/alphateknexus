@@ -105,6 +105,20 @@ export function isIncomingToastSuppressed() {
   return Date.now() < suppressIncomingUntil;
 }
 
+let skipIncomingMessageToasts = false;
+
+/** Admin already shows its own message toast, so the later outbox row should not repeat it. */
+export function setSkipIncomingMessageToasts(skip: boolean) {
+  skipIncomingMessageToasts = skip;
+  return () => {
+    skipIncomingMessageToasts = false;
+  };
+}
+
+export function shouldSkipIncomingMessageToast(type: string) {
+  return skipIncomingMessageToasts && type === 'message';
+}
+
 type OpenHandler = (n: IncomingNotification) => void;
 let openHandler: OpenHandler | null = null;
 

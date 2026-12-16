@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Bell, Calendar, MessageCircle, Info, Check, CheckCheck, X, ArrowRight, Trash2 } from 'lucide-react';
 import { destinationForAdminNotification } from '../lib/notificationDestinations';
+import { openAdminMessage } from '../admin/lib/adminMessageAlert';
 import { useAdminNotifications } from '../admin/contexts/AdminNotificationsContext';
 
 interface Notification {
@@ -88,7 +89,9 @@ export function AdminNotificationsBell({
 
   const handleClickNotification = (notification: Notification) => {
     if (!notification.read) markAsRead(notification.id);
-    onNavigate?.(destinationForAdminNotification(notification));
+    const page = destinationForAdminNotification(notification);
+    if (page === 'messages' && notification.booking_id) openAdminMessage(notification.booking_id);
+    else onNavigate?.(page);
     setIsOpen(false);
   };
 
@@ -218,7 +221,7 @@ export function AdminNotificationsBell({
                                 {SLUG_LABEL[notification.service_slug]}
                               </span>
                             )}
-                            {notification.service_slug && onNavigate && SLUG_TO_PAGE[notification.service_slug] && (
+                            {onNavigate && (notification.type === 'message' || (notification.service_slug && SLUG_TO_PAGE[notification.service_slug])) && (
                               <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
                                 Open <ArrowRight className="w-2.5 h-2.5" />
                               </span>
