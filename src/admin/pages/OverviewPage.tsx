@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { PageHeader, StatCard, Card } from '../components/ui';
+import { useAdminOperations } from '../contexts/AdminOperationsContext';
 
 interface Stats {
   activeJobs: number;
@@ -49,6 +50,7 @@ export function OverviewPage() {
   );
   const [walletStats, setWalletStats] = useState({ totalBalance: 0, totalTopUps: 0, activeWallets: 0 });
   const [reviewStats, setReviewStats] = useState({ total: 0, avg: 0, appReviews: 0 });
+  const { unreadMessageCount } = useAdminOperations();
 
   useEffect(() => {
     const fetch = async () => {
@@ -176,6 +178,7 @@ export function OverviewPage() {
           <PortalStat icon={MessageSquare} value={reviewStats.total} label="Total Reviews" color="text-emerald-600" bg="bg-emerald-50" />
           <PortalStat icon={Smartphone} value={reviewStats.appReviews} label="App Reviews" color="text-blue-600" bg="bg-blue-50" />
           <PortalStat icon={LifeBuoy} value={stats.openTickets} label="Open Tickets" color="text-teal-600" bg="bg-teal-50" />
+          <PortalStat icon={MessageSquare} value={unreadMessageCount} label="Unread messages" color="text-emerald-600" bg="bg-emerald-50" />
           <PortalStat icon={Landmark} value={stats.pendingBankSlips} label="Bank slips to review" color="text-amber-600" bg="bg-amber-50" />
         </div>
       </Card>

@@ -4,6 +4,7 @@ import { markBookingMessagesRead, openSupportTicketFromBooking } from '../../lib
 import { openDocument } from '../../lib/storageUrls';
 import { SignedImage } from '../../components/SignedImage';
 import { PageHeader, StatCard, Card, EmptyState, Spinner, ErrorBanner } from '../components/ui';
+import { useAdminOperations } from '../contexts/AdminOperationsContext';
 import {
   MessageSquare, Filter, Search, Send, Inbox, Tag, AlertCircle,
   CheckCircle2, Clock, Zap, DollarSign, Calendar, Briefcase,
@@ -72,6 +73,7 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
   const [updatePriority, setUpdatePriority] = useState<string>('');
   const lastMessageIdsRef = useRef<Set<string>>(new Set());
   const audioContextRef = useRef<AudioContext | null>(null);
+  const { refresh: refreshUnreadCount } = useAdminOperations();
 
   const playNotificationSound = useCallback(() => {
     if (!soundEnabled) return;
@@ -174,8 +176,11 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
 
   useEffect(() => {
     if (!selectedBookingId) return;
-    void markBookingMessagesRead(selectedBookingId).then(() => loadMessages());
-  }, [selectedBookingId, loadMessages]);
+    void markBookingMessagesRead(selectedBookingId).then(() => {
+      loadMessages();
+      void refreshUnreadCount();
+    });
+  }, [selectedBookingId, loadMessages, refreshUnreadCount]);
 
   // Realtime subscription
   useEffect(() => {
@@ -277,6 +282,13 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
           </button>
         }
       />
+      )}
+
+      {totalUnread > 0 && (
+        <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-emerald-500 px-3 py-1 text-xs font-bold text-white shadow-sm shadow-emerald-500/30">
+          <MessageSquare className="w-3.5 h-3.5" />
+          {totalUnread > 99 ? '99+' : totalUnread} new
+        </div>
       )}
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
@@ -444,7 +456,14 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
                           <p className="font-semibold text-sm text-slate-900 truncate">{conv.booking?.contact_name || 'Customer'}</p>
-                          <span className="text-[10px] text-slate-400 flex-shrink-0">{timeAgo(conv.lastMessageAt)}</span>
+                          <span className="flex items-center gap-1.5 flex-shrink-0">
+                            {conv.unreadCount > 0 && (
+                              <span className="inline-flex min-w-[20px] h-5 items-center justify-center rounded-full bg-emerald-500 px-1.5 text-[11px] font-bold text-white">
+                                {conv.unreadCount > 99 ? '99+' : conv.unreadCount}
+                              </span>
+                            )}
+                            <span className="text-[10px] text-slate-400">{timeAgo(conv.lastMessageAt)}</span>
+                          </span>
                         </div>
                         <p className="text-xs text-slate-400 truncate">{conv.booking?.services?.name || 'Service'}</p>
                         <p className="text-xs text-slate-500 truncate mt-1">
@@ -458,11 +477,6 @@ export function MessagesPage({ embedded = false }: { embedded?: boolean }) {
                           <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${prio.color}`}>
                             {prio.label}
                           </span>
-                          {conv.unreadCount > 0 && (
-                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500 text-white">
-                              {conv.unreadCount} new
-                            </span>
-                          )}
                         </div>
                       </div>
                     </div>

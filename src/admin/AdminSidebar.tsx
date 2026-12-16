@@ -167,7 +167,7 @@ export function AdminSidebar({ currentPage, onNavigate }: AdminSidebarProps) {
   const { profile, signOut, hasAdminPermission, isSuperAdmin } = useAuth();
   const { unreadByType, unreadCount, unreadBySlug, markReadBySlug } = useAdminNotifications();
   const live = useLiveActivity();
-  const { newJobCount, jobReviewCount, newTaskCount } = useAdminOperations();
+  const { newJobCount, jobReviewCount, newTaskCount, unreadMessageCount } = useAdminOperations();
   const { url: logoUrl } = useAppLogo();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [hrExpanded, setHrExpanded] = useState(true);
@@ -198,7 +198,7 @@ export function AdminSidebar({ currentPage, onNavigate }: AdminSidebarProps) {
     'division-procurement': (unreadBySlug['procurement'] || 0) + (live.counts.bySlug['procurement'] || 0),
     'booking-review': 0,
     bookings: (unreadByType['booking_update'] || 0) + (unreadByType['message'] || 0),
-    messages: (unreadByType['message'] || 0) + live.counts.messages,
+    messages: unreadMessageCount,
     support: (unreadByType['support'] || 0) + live.counts.inbox,
     documents: 0,
     clients: 0,
@@ -251,7 +251,6 @@ export function AdminSidebar({ currentPage, onNavigate }: AdminSidebarProps) {
           if (item.page === 'divisions') {
             Object.keys(live.counts.bySlug).forEach((slug) => live.acknowledgeSlug(slug));
           }
-          if (item.page === 'messages') live.acknowledgeMessages();
           if (item.page === 'support') live.acknowledgeInbox();
           handleNav(item.page);
         }}
